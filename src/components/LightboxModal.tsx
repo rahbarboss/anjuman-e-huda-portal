@@ -274,16 +274,22 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
               onDoubleClick={handleToggleActualSize}
               title="Double-click to toggle Full Resolution (1:1)"
             >
-              <img
-                src={highlight.imageUrl}
-                alt={highlight.title}
-                className={`rounded-lg shadow-2xl shadow-black select-none border border-stone-800/80 transition-all ${
-                  isActualSize
-                    ? 'w-auto h-auto max-w-none max-h-none'
-                    : 'w-auto h-auto max-w-[94vw] max-h-[86vh] object-contain'
-                }`}
-                style={{ imageRendering: 'auto' }}
-              />
+              {highlight.imageUrl ? (
+                <img
+                  src={highlight.imageUrl}
+                  alt={highlight.title}
+                  className={`rounded-lg shadow-2xl shadow-black select-none border border-stone-800/80 transition-all ${
+                    isActualSize
+                      ? 'w-auto h-auto max-w-none max-h-none'
+                      : 'w-auto h-auto max-w-[94vw] max-h-[86vh] object-contain'
+                  }`}
+                  style={{ imageRendering: 'auto' }}
+                />
+              ) : (
+                <div className="px-10 py-16 rounded-lg bg-stone-900 border border-stone-800 text-stone-400 text-xs">
+                  No image available
+                </div>
+              )}
 
               {/* Previous Photo Button */}
               {onPrev && (

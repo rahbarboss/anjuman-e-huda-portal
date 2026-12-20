@@ -91,6 +91,10 @@ function readDb(): AppDatabase {
         parsed.banners = defaultBanners || [];
         needsWrite = true;
       }
+      if (parsed.socialLinks === undefined) {
+        parsed.socialLinks = initialDatabase.socialLinks || [];
+        needsWrite = true;
+      }
 
       if (needsWrite) {
         writeDb(parsed);
@@ -638,6 +642,44 @@ app.patch('/api/banners/:id/toggle', (req, res) => {
   db.banners[index].isActive = !db.banners[index].isActive;
   writeDb(db);
   res.json({ success: true, item: db.banners[index], banners: db.banners });
+});
+
+// Social Media Links CRUD
+app.get('/api/social-links', (_req, res) => {
+  const db = readDb();
+  res.json({ success: true, socialLinks: db.socialLinks || [] });
+});
+
+app.post('/api/social-links', (req, res) => {
+  const db = readDb();
+  if (!db.socialLinks) db.socialLinks = [];
+  const newLink = {
+    id: req.body.id || `soc-${Date.now()}`,
+    ...req.body,
+  };
+  db.socialLinks.push(newLink);
+  writeDb(db);
+  res.json({ success: true, item: newLink, socialLinks: db.socialLinks });
+});
+
+app.put('/api/social-links/:id', (req, res) => {
+  const db = readDb();
+  if (!db.socialLinks) db.socialLinks = [];
+  const index = db.socialLinks.findIndex((s: any) => s.id === req.params.id);
+  if (index === -1) {
+    return res.status(404).json({ success: false, message: 'Social link not found' });
+  }
+  db.socialLinks[index] = { ...db.socialLinks[index], ...req.body };
+  writeDb(db);
+  res.json({ success: true, item: db.socialLinks[index], socialLinks: db.socialLinks });
+});
+
+app.delete('/api/social-links/:id', (req, res) => {
+  const db = readDb();
+  if (!db.socialLinks) db.socialLinks = [];
+  db.socialLinks = db.socialLinks.filter((s: any) => s.id !== req.params.id);
+  writeDb(db);
+  res.json({ success: true, socialLinks: db.socialLinks });
 });
 
 // Announcements CRUD

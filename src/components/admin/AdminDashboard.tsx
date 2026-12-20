@@ -21,6 +21,7 @@ import {
   WingProgram,
 } from '../../types';
 import { defaultTelemetrySettings, initialDatabase, defaultCoreCommitteeWing } from '../../defaultData';
+import { isSupabaseConfigured } from '../../lib/supabase';
 import {
   CORE_COMMITTEE_POSTERS_SQL_SCHEMA,
   LEADERSHIP_ORDER_SQL_SCHEMA,
@@ -103,9 +104,10 @@ export type AdminTab =
   | 'media';
 
 export const AdminDashboard: React.FC = () => {
-  const { adminUser, logout, setActiveView } = useAuth();
+  const { adminUser, hasSupabaseSession, logout, setActiveView } = useAuth();
   const {
     database,
+    getLastError,
     updateHomepage,
     updateTelemetry,
     addPillar,
@@ -154,6 +156,7 @@ export const AdminDashboard: React.FC = () => {
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
   const [leadershipSubTab, setLeadershipSubTab] = useState<'cabinet' | 'niics' | 'posters'>('cabinet');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toastType, setToastType] = useState<'success' | 'error'>('success');
 
   // Core Committee Posters State
   const [isPosterModalOpen, setIsPosterModalOpen] = useState(false);
@@ -173,9 +176,10 @@ export const AdminDashboard: React.FC = () => {
   const [showSqlModal, setShowSqlModal] = useState(false);
   const [sqlCopied, setSqlCopied] = useState(false);
 
-  const showToast = (msg: string) => {
+  const showToast = (msg: string, type: 'success' | 'error' = 'success') => {
+    setToastType(type);
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3500);
+    setTimeout(() => setToastMessage(null), type === 'error' ? 6000 : 3500);
   };
 
   // Dedicated In-App Delete Confirmation Modal State (bypasses iframe sandbox confirm() blockage)
@@ -404,16 +408,21 @@ export const AdminDashboard: React.FC = () => {
   const handleSaveSocial = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!socialForm.platform.trim() || !socialForm.url.trim()) {
-      showToast('Please provide platform name and valid URL.');
+      showToast('Please provide platform name and valid URL.', 'error');
       return;
     }
-    if (editingSocial) {
-      await updateSocialLink(editingSocial.id, socialForm);
-      showToast(`Social handle "${socialForm.platform}" updated.`);
-    } else {
-      await addSocialLink(socialForm);
-      showToast(`Social handle "${socialForm.platform}" added.`);
+    const ok = editingSocial
+      ? await updateSocialLink(editingSocial.id, socialForm)
+      : await addSocialLink(socialForm);
+    if (!ok) {
+      showToast(getLastError() || 'Failed to save social media handle.', 'error');
+      return;
     }
+    showToast(
+      editingSocial
+        ? `Social handle "${socialForm.platform}" updated.`
+        : `Social handle "${socialForm.platform}" added.`
+    );
     setIsSocialModalOpen(false);
   };
 
@@ -525,7 +534,7 @@ export const AdminDashboard: React.FC = () => {
     e.preventDefault();
     const finalRole = isCustomLeaderRole ? customRoleInput.trim() : leaderForm.role;
     if (!finalRole) {
-      showToast('Please specify a role or designation.');
+      showToast('Please specify a role or designation.', 'error');
       return;
     }
     const orderNum = leaderForm.order === '' ? undefined : Number(leaderForm.order);
@@ -534,11 +543,16 @@ export const AdminDashboard: React.FC = () => {
       role: finalRole,
       order: orderNum,
     };
+    const ok = editingLeader
+      ? await updateLeader(editingLeader.id, payload)
+      : await addLeader(payload);
+    if (!ok) {
+      showToast(getLastError() || 'Failed to save leader. Please verify Supabase connection and admin login.', 'error');
+      return;
+    }
     if (editingLeader) {
-      await updateLeader(editingLeader.id, payload);
       showToast(`Leader "${leaderForm.name}" updated (Position #${orderNum ?? '-'}).`);
     } else {
-      await addLeader(payload);
       showToast(`New Leader "${leaderForm.name}" appointed at Position #${orderNum ?? '-'}.`);
     }
     setIsLeaderModalOpen(false);
@@ -546,7 +560,11 @@ export const AdminDashboard: React.FC = () => {
 
   const handleQuickUpdateLeaderOrder = async (leader: Leader, newOrder: number) => {
     if (newOrder < 1) return;
-    await updateLeader(leader.id, { ...leader, order: newOrder });
+    const ok = await updateLeader(leader.id, { ...leader, order: newOrder });
+    if (!ok) {
+      showToast(getLastError() || `Failed to update position for "${leader.name}".`, 'error');
+      return;
+    }
     showToast(`"${leader.name}" set to Position #${newOrder}.`);
   };
 
@@ -626,11 +644,16 @@ export const AdminDashboard: React.FC = () => {
       officeLocation: niicsForm.officeLocation,
     };
 
+    const ok = editingNIICS
+      ? await updateNIICSInCharge(editingNIICS.id, payload)
+      : await addNIICSInCharge(payload);
+    if (!ok) {
+      showToast(getLastError() || 'Failed to save NIICS In-Charge. Please check Supabase session and permissions.', 'error');
+      return;
+    }
     if (editingNIICS) {
-      await updateNIICSInCharge(editingNIICS.id, payload);
       showToast(`NIICS In-Charge "${payload.name}" updated successfully.`);
     } else {
-      await addNIICSInCharge(payload);
       showToast(`New NIICS In-Charge "${payload.name}" added successfully.`);
     }
     setIsNIICSModalOpen(false);
@@ -683,7 +706,7 @@ export const AdminDashboard: React.FC = () => {
       showToast(editingPoster ? 'Core Committee poster updated.' : 'New Core Committee poster published.');
       setIsPosterModalOpen(false);
     } else {
-      showToast('Failed to save Core Committee poster.');
+      showToast(getLastError() || 'Failed to save Core Committee poster.', 'error');
     }
   };
 
@@ -721,33 +744,43 @@ export const AdminDashboard: React.FC = () => {
     setChangeLeaderPhotoModal((prev) => (prev ? { ...prev, isSaving: true } : null));
 
     try {
+      let ok = false;
       if (role === 'chairman') {
         const updatedChairman = {
           name: wing.chairman?.name || wing.manager?.name || '',
           contact: wing.chairman?.contact || wing.manager?.contact || '',
           photo: newPhotoUrl,
         };
-        await updateWing(wing.id, {
+        ok = await updateWing(wing.id, {
           chairman: updatedChairman,
           chairmanPhoto: newPhotoUrl,
           manager: updatedChairman,
         });
-        showToast(`Chairman photo for "${wing.name}" updated successfully.`);
+        if (ok) {
+          showToast(`Chairman photo for "${wing.name}" updated successfully.`);
+        }
       } else {
         const updatedConvener = {
           name: typeof wing.convener === 'object' ? wing.convener?.name || '' : (wing.convener || ''),
           contact: typeof wing.convener === 'object' ? wing.convener?.contact || '' : '',
           photo: newPhotoUrl,
         };
-        await updateWing(wing.id, {
+        ok = await updateWing(wing.id, {
           convener: updatedConvener,
           convenerPhoto: newPhotoUrl,
         });
-        showToast(`Convener photo for "${wing.name}" updated successfully.`);
+        if (ok) {
+          showToast(`Convener photo for "${wing.name}" updated successfully.`);
+        }
+      }
+      if (!ok) {
+        showToast(getLastError() || 'Failed to save wing leader photo to Supabase.', 'error');
+        setChangeLeaderPhotoModal((prev) => (prev ? { ...prev, isSaving: false } : null));
+        return;
       }
       setChangeLeaderPhotoModal(null);
     } catch (err: any) {
-      showToast(err.message || 'Error updating leader photo');
+      showToast(err.message || 'Error updating leader photo', 'error');
       setChangeLeaderPhotoModal((prev) => (prev ? { ...prev, isSaving: false } : null));
     }
   };
@@ -793,13 +826,17 @@ export const AdminDashboard: React.FC = () => {
 
   const handleSaveNewWing = async (e: React.FormEvent) => {
     e.preventDefault();
-    await addWing({
+    const ok = await addWing({
       ...newWingForm,
       chairmanPhoto: newWingForm.chairman.photo,
       convenerPhoto: newWingForm.convener.photo,
       manager: newWingForm.chairman,
       history: [],
     });
+    if (!ok) {
+      showToast(getLastError() || 'Failed to create wing in Supabase.', 'error');
+      return;
+    }
     showToast(`New Wing "${newWingForm.name}" created.`);
     setIsAddWingModalOpen(false);
     setNewWingForm({
@@ -1371,8 +1408,18 @@ export const AdminDashboard: React.FC = () => {
         <main className="flex-1 p-6 sm:p-8 overflow-y-auto bg-stone-950">
           {/* Toast Notification */}
           {toastMessage && (
-            <div className="fixed bottom-6 right-6 z-50 p-4 bg-emerald-900 border border-emerald-500 rounded-xl shadow-2xl text-white text-xs font-semibold flex items-center gap-2 animate-slideUp">
-              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            <div
+              className={`fixed bottom-6 right-6 z-50 max-w-md p-4 rounded-xl shadow-2xl text-white text-xs font-semibold flex items-start gap-2.5 animate-slideUp border ${
+                toastType === 'error'
+                  ? 'bg-red-950 border-red-500 text-red-100'
+                  : 'bg-emerald-900 border-emerald-500 text-white'
+              }`}
+            >
+              {toastType === 'error' ? (
+                <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+              )}
               <span>{toastMessage}</span>
             </div>
           )}
@@ -2523,8 +2570,8 @@ export const AdminDashboard: React.FC = () => {
               <div className="p-4 bg-emerald-950/40 border border-emerald-500/30 rounded-2xl flex items-start gap-3 text-xs text-emerald-200">
                 <Sparkles className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
                 <div className="leading-relaxed">
-                  <strong className="text-white block mb-0.5">Live Sync with Site Footer & Supabase Table</strong>
-                  Social handles configured here automatically appear in the website footer with their authentic brand icons. All changes are stored in Supabase under the <code className="px-1.5 py-0.5 bg-emerald-900/60 rounded text-emerald-300 font-mono">socialmedia</code> table.
+                  <strong className="text-white block mb-0.5">Live Sync with Contact Page, Site Footer & Supabase</strong>
+                  Social handles configured here automatically appear as clickable brand icons on both the website Contact page and footer. Clicking an icon directly opens the saved link. Changes sync with Supabase under the <code className="px-1.5 py-0.5 bg-emerald-900/60 rounded text-emerald-300 font-mono">socialmedia</code> table.
                 </div>
               </div>
 
@@ -2561,7 +2608,7 @@ export const AdminDashboard: React.FC = () => {
                                     ? 'bg-emerald-950 text-emerald-300 border-emerald-800'
                                     : 'bg-stone-950 text-stone-400 border-stone-800'
                                 }`}>
-                                  {isLive ? 'Active on Footer' : 'Hidden'}
+                                  {isLive ? 'Active on Contact & Footer' : 'Hidden'}
                                 </span>
                               </div>
                               <a
@@ -2585,7 +2632,11 @@ export const AdminDashboard: React.FC = () => {
                           <button
                             type="button"
                             onClick={async () => {
-                              await updateSocialLink(link.id, { isActive: !isLive });
+                              const ok = await updateSocialLink(link.id, { isActive: !isLive });
+                              if (!ok) {
+                                showToast(getLastError() || `Failed to update "${link.platform}".`, 'error');
+                                return;
+                              }
                               showToast(`"${link.platform}" is now ${!isLive ? 'visible' : 'hidden'}.`);
                             }}
                             className={`text-xs font-medium cursor-pointer transition-colors ${
@@ -2612,7 +2663,11 @@ export const AdminDashboard: React.FC = () => {
                                   message: `Are you sure you want to remove "${link.platform}" (${link.url}) from social media handles?`,
                                   confirmLabel: 'Delete Channel',
                                   onConfirm: async () => {
-                                    await deleteSocialLink(link.id);
+                                    const ok = await deleteSocialLink(link.id);
+                                    if (!ok) {
+                                      showToast(getLastError() || `Failed to delete "${link.platform}".`, 'error');
+                                      return;
+                                    }
                                     showToast(`Social handle "${link.platform}" deleted.`);
                                   },
                                 });
@@ -2692,6 +2747,20 @@ export const AdminDashboard: React.FC = () => {
                 </div>
               </div>
 
+              {isSupabaseConfigured && !hasSupabaseSession && (
+                <div className="p-4 rounded-2xl bg-amber-950/60 border border-amber-500/40 text-amber-100 text-xs flex items-start gap-3">
+                  <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    <p className="font-bold text-amber-300">
+                      Supabase Admin Session Not Active (Local Fallback Mode)
+                    </p>
+                    <p className="text-amber-100/90 leading-relaxed">
+                      You are logged in locally without a verified Supabase Auth session. Saving leaders, NIICS In-Charge, posters, or uploading images to Supabase will be blocked by RLS policies until you sign in with your Supabase Admin email and password.
+                    </p>
+                  </div>
+                </div>
+              )}
+
               {/* ================= COLUMN 1: CENTRAL CABINET LEADERS ================= */}
               {(leadershipSubTab === 'cabinet') && (
                 <div className="space-y-4">
@@ -2744,11 +2813,17 @@ export const AdminDashboard: React.FC = () => {
                         <div>
                           <div className="flex items-start gap-3 mb-3">
                             <div className="relative shrink-0">
-                              <img
-                                src={leader.photo}
-                                alt={leader.name}
-                                className="w-16 h-16 rounded-xl object-cover border border-stone-700 shrink-0"
-                              />
+                              {leader.photo ? (
+                                <img
+                                  src={leader.photo}
+                                  alt={leader.name}
+                                  className="w-16 h-16 rounded-xl object-cover border border-stone-700 shrink-0"
+                                />
+                              ) : (
+                                <div className="w-16 h-16 rounded-xl bg-stone-950 border border-stone-700 shrink-0 flex items-center justify-center text-stone-500">
+                                  <User className="w-7 h-7" />
+                                </div>
+                              )}
                               <span
                                 className="absolute -top-1.5 -left-1.5 bg-amber-400 text-stone-950 text-[10px] font-mono font-extrabold px-1.5 py-0.5 rounded shadow"
                                 title={`Duty Position #${leader.order ?? (idx + 1)}`}
@@ -2875,11 +2950,17 @@ export const AdminDashboard: React.FC = () => {
                           className="p-6 bg-gradient-to-br from-stone-900 via-stone-900 to-amber-950/20 border-2 border-amber-500/40 rounded-2xl flex flex-col md:flex-row gap-6 justify-between items-start"
                         >
                           <div className="flex flex-col sm:flex-row items-start gap-4 flex-1">
-                            <img
-                              src={item.photo}
-                              alt={item.name}
-                              className="w-24 h-28 rounded-xl object-cover border-2 border-amber-500/40 shadow-lg shrink-0"
-                            />
+                            {item.photo ? (
+                              <img
+                                src={item.photo}
+                                alt={item.name}
+                                className="w-24 h-28 rounded-xl object-cover border-2 border-amber-500/40 shadow-lg shrink-0"
+                              />
+                            ) : (
+                              <div className="w-24 h-28 rounded-xl bg-stone-950 border-2 border-amber-500/40 shadow-lg shrink-0 flex items-center justify-center text-amber-500/60">
+                                <User className="w-10 h-10" />
+                              </div>
+                            )}
                             <div className="space-y-2 flex-1">
                               <div className="flex flex-wrap items-center gap-2">
                                 <span className="px-2.5 py-0.5 rounded bg-amber-400/20 text-amber-300 border border-amber-500/40 text-xs font-mono font-bold">
@@ -3027,12 +3108,16 @@ export const AdminDashboard: React.FC = () => {
                       >
                         <div>
                           {/* A4 Preview Thumbnail */}
-                          <div className="relative w-full aspect-[1/1.414] rounded-xl overflow-hidden bg-stone-950 border border-stone-800 mb-4 shadow-inner">
-                            <img
-                              src={poster.posterUrl}
-                              alt={poster.title || `Core Committee ${poster.tenure}`}
-                              className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-300"
-                            />
+                          <div className="relative w-full aspect-[1/1.414] rounded-xl overflow-hidden bg-stone-950 border border-stone-800 mb-4 shadow-inner flex items-center justify-center">
+                            {poster.posterUrl ? (
+                              <img
+                                src={poster.posterUrl}
+                                alt={poster.title || `Core Committee ${poster.tenure}`}
+                                className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-300"
+                              />
+                            ) : (
+                              <FileText className="w-12 h-12 text-stone-600" />
+                            )}
                             <div className="absolute top-2.5 left-2.5">
                               <span className="bg-stone-950/90 text-emerald-300 border border-emerald-500/40 text-[10px] font-mono font-bold px-2.5 py-1 rounded-md shadow">
                                 {poster.tenure}
@@ -3811,11 +3896,17 @@ export const AdminDashboard: React.FC = () => {
                     className="p-4 bg-stone-900 border border-stone-800 rounded-xl flex flex-col justify-between space-y-3"
                   >
                     <div>
-                      <img
-                        src={prog.banner}
-                        alt={prog.title}
-                        className="w-full h-36 object-cover rounded-lg mb-3"
-                      />
+                      {prog.banner ? (
+                        <img
+                          src={prog.banner}
+                          alt={prog.title}
+                          className="w-full h-36 object-cover rounded-lg mb-3"
+                        />
+                      ) : (
+                        <div className="w-full h-36 rounded-lg mb-3 bg-stone-950 border border-stone-800 flex items-center justify-center text-stone-600">
+                          <ImageIcon className="w-8 h-8" />
+                        </div>
+                      )}
                       <div className="flex items-center gap-2 text-[10px] font-mono text-stone-400 mb-1">
                         <span className="px-2 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800">
                           {prog.category}
@@ -3867,7 +3958,13 @@ export const AdminDashboard: React.FC = () => {
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                   {database.highlights.map((h, idx) => (
                     <div key={`admin-hl-${h.id}-${idx}`} className="p-2 bg-stone-900 rounded-xl border border-stone-800 relative group">
-                      <img src={h.imageUrl} alt={h.title} className="w-full h-24 object-cover rounded-lg mb-1.5" />
+                      {h.imageUrl ? (
+                        <img src={h.imageUrl} alt={h.title} className="w-full h-24 object-cover rounded-lg mb-1.5" />
+                      ) : (
+                        <div className="w-full h-24 rounded-lg mb-1.5 bg-stone-950 flex items-center justify-center text-stone-600">
+                          <ImageIcon className="w-6 h-6" />
+                        </div>
+                      )}
                       <span className="text-[10px] text-stone-300 truncate block font-medium">{h.title}</span>
                       <button
                         onClick={() => {
@@ -3979,7 +4076,13 @@ export const AdminDashboard: React.FC = () => {
                   {database.rankings.topParticipants.map((p, idx) => (
                     <div key={`admin-part-${p.name}-${idx}`} className="p-3.5 rounded-xl bg-stone-950 border border-stone-800 flex items-center justify-between">
                       <div className="flex items-center gap-3">
-                        <img src={p.photo} alt={p.name} className="w-10 h-10 rounded-lg object-cover border border-stone-700" />
+                        {p.photo ? (
+                          <img src={p.photo} alt={p.name} className="w-10 h-10 rounded-lg object-cover border border-stone-700" />
+                        ) : (
+                          <div className="w-10 h-10 rounded-lg bg-stone-900 border border-stone-700 flex items-center justify-center text-stone-500 shrink-0">
+                            <User className="w-5 h-5" />
+                          </div>
+                        )}
                         <div>
                           <span className="text-[10px] font-mono text-amber-400">Rank #{p.rank}</span>
                           <h4 className="text-xs font-bold text-white">{p.name}</h4>
@@ -4235,7 +4338,13 @@ export const AdminDashboard: React.FC = () => {
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                     {database.highlights.slice(0, 4).map((h, idx) => (
                       <div key={`admin-preset-${h.id}-${idx}`} className="p-2 bg-stone-950 rounded-xl border border-stone-800">
-                        <img src={h.imageUrl} alt={h.title} className="w-full h-24 object-cover rounded-lg mb-2" />
+                        {h.imageUrl ? (
+                          <img src={h.imageUrl} alt={h.title} className="w-full h-24 object-cover rounded-lg mb-2" />
+                        ) : (
+                          <div className="w-full h-24 rounded-lg mb-2 bg-stone-900 flex items-center justify-center text-stone-600">
+                            <ImageIcon className="w-6 h-6" />
+                          </div>
+                        )}
                         <span className="text-[10px] text-stone-300 truncate block">{h.title}</span>
                       </div>
                     ))}
@@ -5548,7 +5657,11 @@ export const AdminDashboard: React.FC = () => {
                       ...editingWing,
                       manager: editingWing.chairman || editingWing.manager,
                     };
-                    await updateWing(editingWing.id, payload);
+                    const ok = await updateWing(editingWing.id, payload);
+                    if (!ok) {
+                      showToast(getLastError() || `Failed to save wing "${editingWing.name}" to Supabase.`, 'error');
+                      return;
+                    }
                     showToast(`Wing "${editingWing.name}" saved.`);
                     setIsWingModalOpen(false);
                   }}

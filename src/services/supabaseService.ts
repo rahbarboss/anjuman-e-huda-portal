@@ -35,6 +35,60 @@ export type StorageBucket =
  * Upload an image or file to Supabase Storage with bucket routing
  * Returns the public URL of the uploaded asset
  */
+function getExtensionFromMimeOrName(file: File): string {
+  const mime = (file.type || '').toLowerCase();
+  if (mime === 'image/jpeg' || mime === 'image/jpg') return 'jpg';
+  if (mime === 'image/png') return 'png';
+  if (mime === 'image/webp') return 'webp';
+  if (mime === 'image/gif') return 'gif';
+  if (mime === 'image/svg+xml') return 'svg';
+  if (mime === 'image/avif') return 'avif';
+  if (mime === 'application/pdf') return 'pdf';
+  const ext = (file.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (ext === 'heic' || ext === 'heif' || ext === 'jfif' || ext === 'jpeg') return 'jpg';
+  return ext || 'jpg';
+}
+
+function getNormalizedMimeType(file: File): string {
+  const mime = (file.type || '').toLowerCase();
+  if (mime && (mime.startsWith('image/') || mime === 'application/pdf' || mime.includes('word'))) {
+    if (mime === 'image/jpg') return 'image/jpeg';
+    if (mime === 'image/heic' || mime === 'image/heif') return 'image/jpeg';
+    return mime;
+  }
+  const ext = (file.name.split('.').pop() || '').toLowerCase();
+  if (ext === 'png') return 'image/png';
+  if (ext === 'webp') return 'image/webp';
+  if (ext === 'gif') return 'image/gif';
+  if (ext === 'svg') return 'image/svg+xml';
+  if (ext === 'avif') return 'image/avif';
+  if (ext === 'pdf') return 'application/pdf';
+  return 'image/jpeg';
+}
+
+function formatSupabaseErrorMessage(error: any, contextLabel: string): string {
+  const rawMsg = error?.message || error?.error_description || String(error || 'Unknown Supabase error');
+  const lower = rawMsg.toLowerCase();
+  const code = String(error?.code || error?.statusCode || '');
+
+  if (code === '42501' || lower.includes('row-level security') || lower.includes('violates row-level security')) {
+    return `${contextLabel}: Permission blocked by Supabase RLS policy. Please sign in with your Supabase Admin email/password (or verify admin_profiles & storage policies).`;
+  }
+  if (lower.includes('invalid api key') || lower.includes('jwt') || code === '401' || lower.includes('unauthorized')) {
+    return `${contextLabel}: Supabase authentication/API key rejected (${rawMsg}). Check VITE_SUPABASE_ANON_KEY and login session.`;
+  }
+  if (lower.includes('mime type') || lower.includes('not supported')) {
+    return `${contextLabel}: File format rejected by bucket (${rawMsg}). Please upload JPG, PNG, or WebP.`;
+  }
+  if (lower.includes('payload too large') || lower.includes('exceeded the maximum allowed size')) {
+    return `${contextLabel}: Image exceeds Supabase Storage bucket size limit (${rawMsg}).`;
+  }
+  if (lower.includes('bucket not found') || lower.includes('nosuchbucket')) {
+    return `${contextLabel}: Storage bucket not found. Run supabase/storage-setup.sql in Supabase SQL Editor.`;
+  }
+  return `${contextLabel}: ${rawMsg}`;
+}
+
 export async function uploadToSupabaseStorage(
   file: File,
   bucket: StorageBucket = 'gallery'
@@ -44,25 +98,26 @@ export async function uploadToSupabaseStorage(
   }
 
   try {
-    let uploadFile = file;
-    let fileExt = (file.name.split('.').pop() || 'png').toLowerCase();
-    if (fileExt === 'heic' || fileExt === 'heif') {
-      fileExt = 'jpg';
-    }
-    const cleanFileName = file.name
+    const contentType = getNormalizedMimeType(file);
+    const fileExt = getExtensionFromMimeOrName(file);
+    const cleanFileName = (file.name || 'image')
       .replace(/\.[^/.]+$/, '')
-      .replace(/[^a-zA-Z0-9]/g, '_')
-      .toLowerCase();
-    const filePath = `${Date.now()}_${cleanFileName}.${fileExt}`;
+      .replace(/[^a-zA-Z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 40)
+      .toLowerCase() || 'asset';
+    const uniqueSuffix = Math.random().toString(36).slice(2, 6);
+    const filePath = `${Date.now()}_${uniqueSuffix}_${cleanFileName}.${fileExt}`;
 
     let { error: uploadError } = await supabase.storage
       .from(bucket)
-      .upload(filePath, uploadFile, {
+      .upload(filePath, file, {
         cacheControl: '3600',
         upsert: true,
+        contentType,
       });
 
-    // If bucket not found, attempt to auto-create public bucket and retry
+    // If bucket not found, attempt to auto-create public bucket and retry (only works if policy permits)
     if (
       uploadError &&
       (uploadError.message?.toLowerCase().includes('bucket not found') ||
@@ -70,20 +125,24 @@ export async function uploadToSupabaseStorage(
         (uploadError as any).statusCode === '404')
     ) {
       try {
-        await supabase.storage.createBucket(bucket, { public: true });
-        const retry = await supabase.storage.from(bucket).upload(filePath, uploadFile, {
-          cacheControl: '3600',
-          upsert: true,
-        });
-        uploadError = retry.error;
+        const { error: createErr } = await supabase.storage.createBucket(bucket, { public: true });
+        if (!createErr) {
+          const retry = await supabase.storage.from(bucket).upload(filePath, file, {
+            cacheControl: '3600',
+            upsert: true,
+            contentType,
+          });
+          uploadError = retry.error;
+        }
       } catch (createErr) {
         console.warn(`[Supabase Storage] Auto-create bucket '${bucket}' error:`, createErr);
       }
     }
 
     if (uploadError) {
+      const friendlyMsg = formatSupabaseErrorMessage(uploadError, `Storage (${bucket})`);
       console.error(`[Supabase Storage / ${bucket}] Upload failed:`, uploadError.message, uploadError);
-      return { success: false, message: uploadError.message };
+      return { success: false, message: friendlyMsg };
     }
 
     const { data } = supabase.storage.from(bucket).getPublicUrl(filePath);
@@ -95,7 +154,7 @@ export async function uploadToSupabaseStorage(
     };
   } catch (err: any) {
     console.error(`[Supabase Storage / ${bucket}] Unexpected error:`, err?.message || err);
-    return { success: false, message: err?.message || 'Storage upload failed' };
+    return { success: false, message: formatSupabaseErrorMessage(err, `Storage (${bucket})`) };
   }
 }
 
@@ -199,47 +258,33 @@ export async function fetchContentFromSupabase(): Promise<AppDatabase | null> {
     };
 
     const leaders: Leader[] = (membersRes.data || [])
-      .map((m: any) => {
-        let photo = m.photo || '';
-        if (m.id === 'mbr_1790513192534') {
-          photo = 'https://zfvyxvajgnodiatiqyoh.supabase.co/storage/v1/object/public/members/1790513168625_whatsapp_image_2026_09_27_at_5_42_03_pm.jpeg';
-        } else if (m.id === 'mbr_1790513273181') {
-          photo = 'https://zfvyxvajgnodiatiqyoh.supabase.co/storage/v1/object/public/members/1790513240766_whatsapp_image_2026_09_27_at_5_42_49_pm.webp';
-        } else if (m.id === 'mbr_1790513359652') {
-          photo = 'https://zfvyxvajgnodiatiqyoh.supabase.co/storage/v1/object/public/members/1790513358092_whatsapp_image_2026_09_27_at_5_41_23_pm.jpeg';
-        } else if (m.id === 'mbr_1790513339531') {
-          photo = 'https://zfvyxvajgnodiatiqyoh.supabase.co/storage/v1/object/public/members/1790513336999_whatsapp_image_2026_09_27_at_5_42_27_pm.webp';
-        } else if (m.id === 'mbr_1790960830424') {
-          photo = 'https://zfvyxvajgnodiatiqyoh.supabase.co/storage/v1/object/public/members/1790960804254_gulshad.webp';
-        }
-        return {
-          id: m.id,
-          name: m.name,
-          role: m.role,
-          tenure: m.tenure || '2026-27',
-          photo,
-          department: m.department,
-          quote: m.quote,
-          email: m.email,
-          phone: m.phone,
-          order: typeof m.order_index === 'number' ? m.order_index : (typeof m.order === 'number' ? m.order : undefined),
-        };
-      })
+      .map((m: any) => ({
+        id: m.id,
+        name: m.name,
+        role: m.role,
+        tenure: m.tenure || '2026-27',
+        photo: m.photo || '',
+        department: m.department,
+        quote: m.quote,
+        email: m.email,
+        phone: m.phone,
+        order: typeof m.order_index === 'number' ? m.order_index : (typeof m.order === 'number' ? m.order : undefined),
+      }))
       .sort((a: Leader, b: Leader) => (a.order ?? 999) - (b.order ?? 999));
 
     const niicsInCharge: NIICSInCharge[] = (niicsRes.data || []).map((n: any) => ({
       id: n.id,
       name: n.name,
       designation: n.designation,
-      tenure: '2026-27',
-      photo: n.photo || 'https://zfvyxvajgnodiatiqyoh.supabase.co/storage/v1/object/public/members/1790959869831_ali_ustad.jpeg',
+      tenure: n.tenure || '2026-27',
+      photo: n.photo || '',
       department: n.department || 'Central NIICS In-Charge & Academic Harmonization',
-      jurisdiction: n.jurisdiction,
-      campuses: n.campuses || [],
-      quote: n.quote,
-      email: n.email || 'muhammedalihudawi@gmail.com',
-      phone: n.phone || '7070502477',
-      officeLocation: n.office_location || 'DARUL HUDA ISLAMIC UNIVERSITY',
+      jurisdiction: n.jurisdiction || '',
+      campuses: Array.isArray(n.campuses) ? n.campuses : [],
+      quote: n.quote || '',
+      email: n.email || '',
+      phone: n.phone || '',
+      officeLocation: n.office_location || '',
     }));
 
     const programs: Program[] = (eventsRes.data || []).map((e: any) => ({
@@ -342,7 +387,7 @@ export async function fetchContentFromSupabase(): Promise<AppDatabase | null> {
         .select('*')
         .order('tenure', { ascending: false });
 
-      if (!postersError && postersData && postersData.length > 0) {
+      if (!postersError && Array.isArray(postersData)) {
         coreCommitteePosters = postersData.map((p: any) => ({
           id: p.id,
           tenure: p.tenure,
@@ -608,42 +653,69 @@ export async function saveLeaderInSupabase(
 
   try {
     const leaderId = id || ('id' in leader && leader.id ? leader.id : `mbr_${Date.now()}`);
-    const row: any = {
+    const parsedOrder =
+      typeof leader.order === 'number' && Number.isFinite(leader.order)
+        ? Math.round(leader.order)
+        : leader.order !== undefined &&
+            leader.order !== null &&
+            String(leader.order).trim() !== '' &&
+            Number.isFinite(Number(leader.order))
+          ? Math.round(Number(leader.order))
+          : null;
+
+    const row: Record<string, any> = {
       id: leaderId,
-      name: leader.name,
-      role: leader.role,
-      tenure: leader.tenure,
-      photo: leader.photo,
-      department: leader.department,
+      name: (leader.name || '').trim(),
+      role: (leader.role || '').trim(),
+      tenure: (leader.tenure || '2026-27').trim(),
+      photo: leader.photo || '',
+      department: (leader.department || '').trim(),
       quote: leader.quote || '',
       email: leader.email || '',
       phone: leader.phone || '',
-      order_index: typeof leader.order === 'number' ? leader.order : (leader.order ? Number(leader.order) : null),
+      order_index: parsedOrder,
       updated_at: new Date().toISOString(),
     };
 
     let { error } = await supabase.from('members').upsert(row);
-    if (error && error.message && error.message.includes('order_index')) {
-      delete row.order_index;
-      const retry = await supabase.from('members').upsert(row);
-      error = retry.error;
+
+    // Gracefully retry if optional columns are missing from the Supabase schema cache
+    for (let attempt = 0; attempt < 3 && error?.message; attempt++) {
+      const missingColMatch =
+        error.message.match(/Could not find the '([^']+)' column/i) ||
+        error.message.match(/column "([^"]+)" of relation "members" does not exist/i);
+      const missingCol = missingColMatch?.[1];
+      if (missingCol && (missingCol === 'order_index' || missingCol === 'updated_at')) {
+        delete row[missingCol];
+        const retry = await supabase.from('members').upsert(row);
+        error = retry.error;
+      } else if (error.message.includes('order_index') && 'order_index' in row) {
+        delete row.order_index;
+        const retry = await supabase.from('members').upsert(row);
+        error = retry.error;
+      } else {
+        break;
+      }
     }
 
     if (error) {
-      console.error('[Supabase DB / members] Save leader failed:', error.message);
-      return { success: false, message: error.message };
+      const friendlyMsg = formatSupabaseErrorMessage(error, 'Leadership save (members)');
+      console.error('[Supabase DB / members] Save leader failed:', error.message, error);
+      return { success: false, message: friendlyMsg };
     }
 
     return {
       success: true,
       data: {
-        id: leaderId,
         ...leader,
+        id: leaderId,
+        photo: row.photo,
+        order: parsedOrder ?? undefined,
       },
     };
   } catch (err: any) {
     console.error('[Supabase DB / members] Unexpected save error:', err);
-    return { success: false, message: err?.message || 'Failed to save leader' };
+    return { success: false, message: formatSupabaseErrorMessage(err, 'Leadership save (members)') };
   }
 }
 
@@ -747,8 +819,9 @@ export async function saveCoreCommitteePosterInSupabase(
 
     const { error } = await supabase.from('core_committee_posters').upsert(row);
     if (error) {
-      console.warn('[Supabase DB / core_committee_posters] Upsert warning:', error.message);
-      return { success: false, message: error.message };
+      const friendlyMsg = formatSupabaseErrorMessage(error, 'Core Committee Poster save');
+      console.warn('[Supabase DB / core_committee_posters] Upsert warning:', error.message, error);
+      return { success: false, message: friendlyMsg };
     }
 
     return {
@@ -764,7 +837,7 @@ export async function saveCoreCommitteePosterInSupabase(
     };
   } catch (err: any) {
     console.error('[Supabase DB / core_committee_posters] Error:', err);
-    return { success: false, message: err?.message || 'Failed to save poster' };
+    return { success: false, message: formatSupabaseErrorMessage(err, 'Core Committee Poster save') };
   }
 }
 
@@ -1056,22 +1129,6 @@ export async function saveWingInSupabase(
     const chairmanPhoto = wing.chairman?.photo || wing.chairmanPhoto || (wing as any).manager?.photo || '';
     const convenerPhoto = wing.convener?.photo || wing.convenerPhoto || '';
 
-    // If photos changed and old photos were in Supabase Storage, remove the old ones
-    if (oldChairmanPhoto && oldChairmanPhoto !== chairmanPhoto) {
-      try {
-        await deleteFromSupabaseStorage(oldChairmanPhoto, 'members');
-      } catch (err) {
-        console.warn('[Supabase Storage] Could not delete old chairman photo:', err);
-      }
-    }
-    if (oldConvenerPhoto && oldConvenerPhoto !== convenerPhoto) {
-      try {
-        await deleteFromSupabaseStorage(oldConvenerPhoto, 'members');
-      } catch (err) {
-        console.warn('[Supabase Storage] Could not delete old convener photo:', err);
-      }
-    }
-
     const chairmanObj = {
       name: wing.chairman?.name || (wing as any).manager?.name || '',
       contact: wing.chairman?.contact || (wing as any).manager?.contact || '',
@@ -1084,7 +1141,7 @@ export async function saveWingInSupabase(
       photo: convenerPhoto,
     };
 
-    const baseRow: any = {
+    const baseRow: Record<string, any> = {
       id: wingId,
       name: wing.name,
       short_name: wing.shortName,
@@ -1105,15 +1162,34 @@ export async function saveWingInSupabase(
       convener_photo: convenerPhoto || null,
     });
 
-    if (error && (error.message.includes('chairman_photo') || error.message.includes('column'))) {
+    if (error && error.message && (error.message.includes('chairman_photo') || error.message.includes('convener_photo') || error.message.includes('column'))) {
       // Fallback: save without specific columns (stores inside JSONB chairman/convener)
-      const fallback = await supabase.from('wings').upsert(baseRow);
+      const fallbackRow = { ...baseRow };
+      if (error.message.includes('updated_at')) delete fallbackRow.updated_at;
+      const fallback = await supabase.from('wings').upsert(fallbackRow);
       error = fallback.error;
     }
 
     if (error) {
-      console.error('[Supabase DB / wings] Save wing failed:', error.message);
-      return { success: false, message: error.message };
+      const friendlyMsg = formatSupabaseErrorMessage(error, 'Wing save');
+      console.error('[Supabase DB / wings] Save wing failed:', error.message, error);
+      return { success: false, message: friendlyMsg };
+    }
+
+    // Only remove old photos from Supabase Storage AFTER the database update succeeds
+    if (oldChairmanPhoto && oldChairmanPhoto !== chairmanPhoto && oldChairmanPhoto.includes('supabase.co')) {
+      try {
+        await deleteFromSupabaseStorage(oldChairmanPhoto, 'members');
+      } catch (err) {
+        console.warn('[Supabase Storage] Could not delete old chairman photo:', err);
+      }
+    }
+    if (oldConvenerPhoto && oldConvenerPhoto !== convenerPhoto && oldConvenerPhoto.includes('supabase.co')) {
+      try {
+        await deleteFromSupabaseStorage(oldConvenerPhoto, 'members');
+      } catch (err) {
+        console.warn('[Supabase Storage] Could not delete old convener photo:', err);
+      }
     }
 
     return {
@@ -1129,7 +1205,7 @@ export async function saveWingInSupabase(
     };
   } catch (err: any) {
     console.error('[Supabase DB / wings] Unexpected save error:', err);
-    return { success: false, message: err?.message || 'Failed to save wing' };
+    return { success: false, message: formatSupabaseErrorMessage(err, 'Wing save') };
   }
 }
 
@@ -1315,15 +1391,15 @@ export async function saveNIICSInChargeInSupabase(
 
   try {
     const directorId = id || ('id' in item && item.id ? item.id : `niics_${Date.now()}`);
-    const row = {
+    const row: Record<string, any> = {
       id: directorId,
-      name: item.name,
-      designation: item.designation,
-      tenure: item.tenure,
-      photo: item.photo,
-      department: item.department,
+      name: (item.name || '').trim(),
+      designation: (item.designation || '').trim(),
+      tenure: (item.tenure || '2026-27').trim(),
+      photo: item.photo || '',
+      department: (item.department || '').trim(),
       jurisdiction: item.jurisdiction || '',
-      campuses: item.campuses || [],
+      campuses: Array.isArray(item.campuses) ? item.campuses : [],
       quote: item.quote || '',
       email: item.email || '',
       phone: item.phone || '',
@@ -1331,22 +1407,40 @@ export async function saveNIICSInChargeInSupabase(
       updated_at: new Date().toISOString(),
     };
 
-    const { error } = await supabase.from('niics_directors').upsert(row);
+    let { error } = await supabase.from('niics_directors').upsert(row);
+
+    // Gracefully retry if optional columns are missing from the Supabase schema cache
+    for (let attempt = 0; attempt < 3 && error?.message; attempt++) {
+      const missingColMatch =
+        error.message.match(/Could not find the '([^']+)' column/i) ||
+        error.message.match(/column "([^"]+)" of relation "niics_directors" does not exist/i);
+      const missingCol = missingColMatch?.[1];
+      if (missingCol && ['updated_at', 'office_location', 'jurisdiction'].includes(missingCol)) {
+        delete row[missingCol];
+        const retry = await supabase.from('niics_directors').upsert(row);
+        error = retry.error;
+      } else {
+        break;
+      }
+    }
+
     if (error) {
-      console.error('[Supabase DB / niics_directors] Save director failed:', error.message);
-      return { success: false, message: error.message };
+      const friendlyMsg = formatSupabaseErrorMessage(error, 'NIICS In-Charge save');
+      console.error('[Supabase DB / niics_directors] Save director failed:', error.message, error);
+      return { success: false, message: friendlyMsg };
     }
 
     return {
       success: true,
       data: {
-        id: directorId,
         ...item,
+        id: directorId,
+        photo: row.photo,
       },
     };
   } catch (err: any) {
     console.error('[Supabase DB / niics_directors] Unexpected save error:', err);
-    return { success: false, message: err?.message || 'Failed to save director' };
+    return { success: false, message: formatSupabaseErrorMessage(err, 'NIICS In-Charge save') };
   }
 }
 

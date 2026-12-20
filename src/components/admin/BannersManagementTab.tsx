@@ -204,9 +204,14 @@ export const BannersManagementTab: React.FC<Props> = ({ showToast, requestDelete
 
       let finalUrl = result.dataUrl || '';
       if (isSupabaseConfigured) {
-        const uploadRes = await uploadMedia(result.file, 'gallery');
+        const uploadRes = await uploadMedia(result.file, 'gallery', { skipOptimization: true });
         if (uploadRes.success && uploadRes.url) {
           finalUrl = uploadRes.url;
+        }
+        if (uploadRes.supabaseError) {
+          showToast(`Supabase upload failed: ${uploadRes.supabaseError}`);
+        } else if (!uploadRes.success) {
+          showToast(uploadRes.message || 'Image upload failed; using local preview.');
         }
       }
 
@@ -242,9 +247,14 @@ export const BannersManagementTab: React.FC<Props> = ({ showToast, requestDelete
 
       let finalUrl = result.dataUrl || '';
       if (isSupabaseConfigured) {
-        const uploadRes = await uploadMedia(result.file, 'gallery');
+        const uploadRes = await uploadMedia(result.file, 'gallery', { skipOptimization: true });
         if (uploadRes.success && uploadRes.url) {
           finalUrl = uploadRes.url;
+        }
+        if (uploadRes.supabaseError) {
+          showToast(`Supabase upload failed: ${uploadRes.supabaseError}`);
+        } else if (!uploadRes.success) {
+          showToast(uploadRes.message || 'Image upload failed; using local preview.');
         }
       }
 
@@ -277,8 +287,11 @@ export const BannersManagementTab: React.FC<Props> = ({ showToast, requestDelete
       const sizeKb1 = Math.round(res1.stats.optimizedSize / 1024);
       let url1 = res1.dataUrl || '';
       if (isSupabaseConfigured) {
-        const up1 = await uploadMedia(res1.file, 'gallery');
+        const up1 = await uploadMedia(res1.file, 'gallery', { skipOptimization: true });
         if (up1.success && up1.url) url1 = up1.url;
+        if (up1.supabaseError) {
+          showToast(`Image 1 Supabase upload failed: ${up1.supabaseError}`);
+        }
       }
 
       setOptimizationStats1(
@@ -294,8 +307,11 @@ export const BannersManagementTab: React.FC<Props> = ({ showToast, requestDelete
         sizeKb2 = Math.round(res2.stats.optimizedSize / 1024);
         url2 = res2.dataUrl || '';
         if (isSupabaseConfigured) {
-          const up2 = await uploadMedia(res2.file, 'gallery');
+          const up2 = await uploadMedia(res2.file, 'gallery', { skipOptimization: true });
           if (up2.success && up2.url) url2 = up2.url;
+          if (up2.supabaseError) {
+            showToast(`Image 2 Supabase upload failed: ${up2.supabaseError}`);
+          }
         }
         setOptimizationStats2(
           `Image 2 (Right): ${res2.stats.formattedOriginal} → ${res2.stats.formattedOptimized} (${sizeKb2} KB)`
@@ -523,30 +539,37 @@ export const BannersManagementTab: React.FC<Props> = ({ showToast, requestDelete
                 /* Portrait Banner: 2 images displayed side-by-side filling entire space */
                 <div className="relative w-full h-full grid grid-cols-2 overflow-hidden bg-stone-950 divide-x divide-stone-800">
                   <div className="relative w-full h-full overflow-hidden flex items-center justify-center">
-                    <img
-                      src={activeRotationBanners[previewIndex].imageUrl}
-                      alt="Portrait Left"
-                      className="w-full h-full object-cover object-center"
-                    />
+                    {activeRotationBanners[previewIndex].imageUrl && (
+                      <img
+                        src={activeRotationBanners[previewIndex].imageUrl}
+                        alt="Portrait Left"
+                        className="w-full h-full object-cover object-center"
+                      />
+                    )}
                   </div>
                   <div className="relative w-full h-full overflow-hidden flex items-center justify-center">
-                    <img
-                      src={
-                        activeRotationBanners[previewIndex].imageUrl2 ||
-                        activeRotationBanners[previewIndex].imageUrl
-                      }
-                      alt="Portrait Right"
-                      className="w-full h-full object-cover object-center"
-                    />
+                    {(activeRotationBanners[previewIndex].imageUrl2 ||
+                      activeRotationBanners[previewIndex].imageUrl) && (
+                      <img
+                        src={
+                          activeRotationBanners[previewIndex].imageUrl2 ||
+                          activeRotationBanners[previewIndex].imageUrl
+                        }
+                        alt="Portrait Right"
+                        className="w-full h-full object-cover object-center"
+                      />
+                    )}
                   </div>
                 </div>
               ) : (
                 /* Landscape Banner */
-                <img
-                  src={activeRotationBanners[previewIndex].imageUrl}
-                  alt={activeRotationBanners[previewIndex].title || 'Landscape Banner'}
-                  className="w-full h-full object-cover object-center"
-                />
+                activeRotationBanners[previewIndex].imageUrl ? (
+                  <img
+                    src={activeRotationBanners[previewIndex].imageUrl}
+                    alt={activeRotationBanners[previewIndex].title || 'Landscape Banner'}
+                    className="w-full h-full object-cover object-center"
+                  />
+                ) : null
               )}
 
               {/* Badges on simulator */}
@@ -682,24 +705,40 @@ export const BannersManagementTab: React.FC<Props> = ({ showToast, requestDelete
                 {/* Banner Thumbnail Frame */}
                 <div className="relative w-full h-44 sm:h-48 bg-black overflow-hidden flex items-center justify-center">
                   {isLandscape ? (
-                    <img
-                      src={banner.imageUrl}
-                      alt={banner.title || 'Banner'}
-                      className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-300"
-                    />
+                    banner.imageUrl ? (
+                      <img
+                        src={banner.imageUrl}
+                        alt={banner.title || 'Banner'}
+                        className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-300"
+                      />
+                    ) : (
+                      <ImageIcon className="w-10 h-10 text-stone-600" />
+                    )
                   ) : (
                     /* Portrait Banner: 2 images displayed side-by-side */
                     <div className="relative w-full h-full grid grid-cols-2 bg-stone-950 overflow-hidden divide-x divide-stone-800">
-                      <img
-                        src={banner.imageUrl}
-                        alt="Left Portrait"
-                        className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-300"
-                      />
-                      <img
-                        src={banner.imageUrl2 || banner.imageUrl}
-                        alt="Right Portrait"
-                        className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-300"
-                      />
+                      {banner.imageUrl ? (
+                        <img
+                          src={banner.imageUrl}
+                          alt="Left Portrait"
+                          className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-300"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center text-stone-600">
+                          <ImageIcon className="w-8 h-8" />
+                        </div>
+                      )}
+                      {(banner.imageUrl2 || banner.imageUrl) ? (
+                        <img
+                          src={banner.imageUrl2 || banner.imageUrl}
+                          alt="Right Portrait"
+                          className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-300"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center text-stone-600">
+                          <ImageIcon className="w-8 h-8" />
+                        </div>
+                      )}
                     </div>
                   )}
 

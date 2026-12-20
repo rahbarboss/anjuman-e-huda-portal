@@ -3,6 +3,7 @@ import {
   UploadCloud,
   CheckCircle2,
   AlertCircle,
+  AlertTriangle,
   RefreshCw,
   Trash2,
   Link,
@@ -33,6 +34,8 @@ export const MediaUploadZone: React.FC<MediaUploadZoneProps> = ({
   const [localBlobUrl, setLocalBlobUrl] = useState<string | null>(null);
   const [imgError, setImgError] = useState(false);
   const [uploadedFileSize, setUploadedFileSize] = useState<string | null>(null);
+  const [uploadStorage, setUploadStorage] = useState<'supabase' | 'local' | 'base64' | null>(null);
+  const [supabaseWarning, setSupabaseWarning] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [showUrlInput, setShowUrlInput] = useState(false);
   const [manualUrl, setManualUrl] = useState('');
@@ -76,6 +79,8 @@ export const MediaUploadZone: React.FC<MediaUploadZoneProps> = ({
     }
 
     setErrorMsg(null);
+    setSupabaseWarning(null);
+    setUploadStorage(null);
     setImgError(false);
     setUploading(true);
 
@@ -130,17 +135,24 @@ export const MediaUploadZone: React.FC<MediaUploadZoneProps> = ({
       setLocalBlobUrl(blobUrl);
       setPreviewUrl(blobUrl);
 
-      // Upload file directly (to Supabase Storage bucket, or fallback)
-      const res = await uploadMedia(uploadFile, bucket);
+      // Upload file directly (skip re-optimization since already optimized above)
+      const res = await uploadMedia(uploadFile, bucket, { skipOptimization: true });
 
       if (res.success && res.url) {
         setErrorMsg(null);
         setPreviewUrl(res.url);
         setManualUrl(res.url);
         setUploadedFileSize(statsString || formatFileSize(uploadFile.size));
+        setUploadStorage(res.storage || null);
+        if (res.supabaseError) {
+          setSupabaseWarning(res.supabaseError);
+        } else {
+          setSupabaseWarning(null);
+        }
         onUploadSuccess(res.url);
       } else {
         // Even if remote returned an error, the local preview still stays visible
+        setUploadStorage(null);
         setErrorMsg(res.message || 'Remote upload failed, kept local preview.');
       }
     } catch (err: any) {
@@ -178,6 +190,8 @@ export const MediaUploadZone: React.FC<MediaUploadZoneProps> = ({
     setPreviewUrl(null);
     setManualUrl('');
     setUploadedFileSize(null);
+    setUploadStorage(null);
+    setSupabaseWarning(null);
     onUploadSuccess('');
   };
 
@@ -185,6 +199,8 @@ export const MediaUploadZone: React.FC<MediaUploadZoneProps> = ({
     e.preventDefault();
     if (!manualUrl.trim()) return;
     setPreviewUrl(manualUrl.trim());
+    setUploadStorage(null);
+    setSupabaseWarning(null);
     onUploadSuccess(manualUrl.trim());
     setShowUrlInput(false);
   };
@@ -251,10 +267,10 @@ export const MediaUploadZone: React.FC<MediaUploadZoneProps> = ({
         ) : previewUrl ? (
           <div className="flex flex-col items-center gap-3 w-full">
             <div className="relative w-full max-h-48 rounded-xl overflow-hidden border border-stone-700 bg-stone-950 flex items-center justify-center shadow-inner group/prev">
-              {!imgError ? (
+              {!imgError && (previewUrl || localBlobUrl) ? (
                 <>
                   <img
-                    src={previewUrl || localBlobUrl || ''}
+                    src={previewUrl || localBlobUrl || undefined}
                     alt="Passport preview"
                     className="max-h-48 w-auto object-contain object-top select-none"
                     onError={() => {
@@ -300,10 +316,22 @@ export const MediaUploadZone: React.FC<MediaUploadZoneProps> = ({
               )}
             </div>
 
-            <div className="flex items-center gap-1.5 text-xs text-emerald-400 font-medium">
-              <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-              <span>Image uploaded {uploadedFileSize ? `(${uploadedFileSize})` : ''}</span>
-            </div>
+            {supabaseWarning ? (
+              <div className="flex items-center gap-1.5 text-xs text-amber-400 font-medium">
+                <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+                <span>
+                  Saved locally only ({uploadStorage === 'base64' ? 'inline preview' : 'server disk'}) — NOT in Supabase
+                </span>
+              </div>
+            ) : (
+              <div className="flex items-center gap-1.5 text-xs text-emerald-400 font-medium">
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                <span>
+                  {uploadStorage === 'supabase' ? 'Saved to Supabase Storage' : 'Image uploaded'}{' '}
+                  {uploadedFileSize ? `(${uploadedFileSize})` : ''}
+                </span>
+              </div>
+            )}
 
             {/* Direct Action Buttons: View in New Tab, Replace, Remove */}
             <div className="flex items-center gap-2 pt-1 w-full justify-center flex-wrap">
@@ -362,6 +390,15 @@ export const MediaUploadZone: React.FC<MediaUploadZoneProps> = ({
           </div>
         )}
       </div>
+
+      {supabaseWarning && (
+        <div className="p-2.5 rounded-lg bg-amber-950/80 border border-amber-500/40 text-amber-200 text-xs flex items-start gap-2">
+          <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+          <span>
+            <strong>Supabase upload warning:</strong> {supabaseWarning}
+          </span>
+        </div>
+      )}
 
       {errorMsg && (
         <div className="p-2.5 rounded-lg bg-red-950/80 border border-red-500/40 text-red-200 text-xs flex items-center gap-2">

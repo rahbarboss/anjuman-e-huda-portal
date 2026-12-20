@@ -246,12 +246,18 @@ export const AllProgramsSection: React.FC = () => {
                     >
                       {/* 4:3 Aspect Ratio Image with Category Badge & Status */}
                       <div className="relative aspect-[4/3] overflow-hidden bg-stone-100">
-                        <img
-                          src={prog.banner}
-                          alt={prog.title}
-                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                          loading="lazy"
-                        />
+                        {prog.banner ? (
+                          <img
+                            src={prog.banner}
+                            alt={prog.title}
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                            loading="lazy"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center text-stone-400">
+                            <CalendarIcon className="w-10 h-10" />
+                          </div>
+                        )}
                         <div className="absolute inset-0 bg-gradient-to-t from-stone-900/70 via-transparent to-transparent opacity-80" />
 
                         {/* Top Left Category Pill */}
@@ -621,13 +627,15 @@ export const AllProgramsSection: React.FC = () => {
                   </div>
 
                   <div className="w-full flex items-center justify-center overflow-hidden">
-                    <img
-                      src={selectedProgramAgenda.banner}
-                      alt={selectedProgramAgenda.title}
-                      className="w-auto max-w-full max-h-[65vh] object-contain rounded-lg shadow-md cursor-zoom-in hover:brightness-105 transition-all"
-                      onClick={() => setAgendaLightbox(selectedProgramAgenda.banner)}
-                      title="Click to view full image in high resolution"
-                    />
+                    {selectedProgramAgenda.banner && (
+                      <img
+                        src={selectedProgramAgenda.banner}
+                        alt={selectedProgramAgenda.title}
+                        className="w-auto max-w-full max-h-[65vh] object-contain rounded-lg shadow-md cursor-zoom-in hover:brightness-105 transition-all"
+                        onClick={() => setAgendaLightbox(selectedProgramAgenda.banner)}
+                        title="Click to view full image in high resolution"
+                      />
+                    )}
                   </div>
 
                   <p className="mt-2 text-[10px] text-stone-500 font-mono text-center">

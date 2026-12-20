@@ -8,6 +8,7 @@ interface AdminUser {
 
 interface AuthContextType {
   isAdminLoggedIn: boolean;
+  hasSupabaseSession: boolean;
   adminUser: AdminUser | null;
   isLoginModalOpen: boolean;
   setIsLoginModalOpen: (open: boolean) => void;
@@ -27,6 +28,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (isSupabaseConfigured) return false;
     return localStorage.getItem('anjuman_admin_logged') === 'true';
   });
+  const [hasSupabaseSession, setHasSupabaseSession] = useState<boolean>(false);
   const [adminUser, setAdminUser] = useState<AdminUser | null>(() => {
     if (isSupabaseConfigured) return null;
     const saved = localStorage.getItem('anjuman_admin_user');
@@ -105,6 +107,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           const verification = await verifyAdminProfile(data.session.user.id);
           if (verification.authorized) {
             setIsAdminLoggedIn(true);
+            setHasSupabaseSession(true);
             const user: AdminUser = {
               username: verification.fullName || data.session.user.email || 'Administrator',
               role: 'Central Union Administrator',
@@ -115,6 +118,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             localStorage.setItem('anjuman_supabase_session', 'true');
           } else {
             setIsAdminLoggedIn(false);
+            setHasSupabaseSession(false);
             setAdminUser(null);
             localStorage.removeItem('anjuman_admin_logged');
             localStorage.removeItem('anjuman_admin_user');
@@ -122,6 +126,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           }
         } else {
           setIsAdminLoggedIn(false);
+          setHasSupabaseSession(false);
           setAdminUser(null);
           localStorage.removeItem('anjuman_admin_logged');
           localStorage.removeItem('anjuman_admin_user');
@@ -134,6 +139,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           const verification = await verifyAdminProfile(session.user.id);
           if (verification.authorized) {
             setIsAdminLoggedIn(true);
+            setHasSupabaseSession(true);
             const user: AdminUser = {
               username: verification.fullName || session.user.email || 'Administrator',
               role: 'Central Union Administrator',
@@ -144,6 +150,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             localStorage.setItem('anjuman_supabase_session', 'true');
           } else {
             setIsAdminLoggedIn(false);
+            setHasSupabaseSession(false);
             setAdminUser(null);
             localStorage.removeItem('anjuman_admin_logged');
             localStorage.removeItem('anjuman_admin_user');
@@ -151,6 +158,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           }
         } else {
           setIsAdminLoggedIn(false);
+          setHasSupabaseSession(false);
           setAdminUser(null);
           localStorage.removeItem('anjuman_admin_logged');
           localStorage.removeItem('anjuman_admin_user');
@@ -189,10 +197,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             const data = await res.json();
             if (res.ok && data.success) {
               setIsAdminLoggedIn(true);
+              setHasSupabaseSession(false);
               const user = data.user || { username: 'Administrator', role: 'Central Union Administrator' };
               setAdminUser(user);
               localStorage.setItem('anjuman_admin_logged', 'true');
               localStorage.setItem('anjuman_admin_user', JSON.stringify(user));
+              localStorage.removeItem('anjuman_supabase_session');
               setIsLoginModalOpen(false);
               setActiveView('admin');
               return { success: true };
@@ -219,6 +229,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
 
         setIsAdminLoggedIn(true);
+        setHasSupabaseSession(true);
         const user: AdminUser = {
           username: verification.fullName || supaData.user.email || username,
           role: 'Central Union Administrator',
@@ -241,6 +252,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const data = await res.json();
       if (res.ok && data.success) {
         setIsAdminLoggedIn(true);
+        setHasSupabaseSession(false);
         const user = data.user || { username: 'Administrator', role: 'Central Union Administrator' };
         setAdminUser(user);
         localStorage.setItem('anjuman_admin_logged', 'true');
@@ -265,6 +277,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     }
     setIsAdminLoggedIn(false);
+    setHasSupabaseSession(false);
     setAdminUser(null);
     localStorage.removeItem('anjuman_admin_logged');
     localStorage.removeItem('anjuman_admin_user');
@@ -276,6 +289,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     <AuthContext.Provider
       value={{
         isAdminLoggedIn,
+        hasSupabaseSession,
         adminUser,
         isLoginModalOpen,
         setIsLoginModalOpen,

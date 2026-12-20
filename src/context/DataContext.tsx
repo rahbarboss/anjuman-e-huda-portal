@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import {
   AppDatabase,
   Leader,
@@ -24,6 +24,7 @@ import {
 import { initialDatabase, defaultTelemetrySettings, defaultCoreCommitteeWing, defaultBanners } from '../defaultData';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { optimizeImageBeforeUpload } from '../utils/imageOptimizer';
+import { normalizeSocialUrl } from '../components/SocialMediaIcons';
 import {
   fetchContentFromSupabase,
   uploadToSupabaseStorage,
@@ -67,6 +68,8 @@ interface DataContextType {
   database: AppDatabase;
   loading: boolean;
   error: string | null;
+  getLastError: () => string | null;
+  clearError: () => void;
   refreshData: () => Promise<void>;
   updateHomepage: (data: Partial<HomepageContent>) => Promise<boolean>;
   addPillar: (pillar: Omit<PillarItem, 'id'>) => Promise<boolean>;
@@ -111,7 +114,17 @@ interface DataContextType {
   addInquiry: (inq: Omit<StudentInquiry, 'id' | 'createdAt' | 'status'>) => Promise<boolean>;
   deleteInquiry: (id: string) => Promise<boolean>;
   updateInquiryStatus: (id: string, status: StudentInquiry['status']) => Promise<boolean>;
-  uploadMedia: (file: File, bucket?: StorageBucket) => Promise<{ success: boolean; url?: string; message?: string }>;
+  uploadMedia: (
+    file: File,
+    bucket?: StorageBucket,
+    options?: { skipOptimization?: boolean }
+  ) => Promise<{
+    success: boolean;
+    url?: string;
+    message?: string;
+    storage?: 'supabase' | 'local' | 'base64';
+    supabaseError?: string;
+  }>;
   updateTelemetry: (telemetry: Partial<TelemetrySettings>) => Promise<boolean>;
   addSocialLink: (link: Omit<SocialLink, 'id'>) => Promise<boolean>;
   updateSocialLink: (id: string, link: Partial<SocialLink>) => Promise<boolean>;
@@ -176,6 +189,19 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [database, _setDatabase] = useState<AppDatabase>(getInitialDatabase);
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const lastErrorRef = useRef<string | null>(null);
+
+  const recordError = (msg: string | null) => {
+    lastErrorRef.current = msg;
+    setError(msg);
+  };
+
+  const clearError = () => {
+    lastErrorRef.current = null;
+    setError(null);
+  };
+
+  const getLastError = () => lastErrorRef.current;
 
   // Automatically synchronize every database state mutation directly to localStorage
   const setDatabase: React.Dispatch<React.SetStateAction<AppDatabase>> = (action) => {
@@ -427,9 +453,23 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (isSupabaseConfigured) {
       const res = await saveLeaderInSupabase(leader);
       if (res.success && res.data) {
-        setDatabase((prev) => ({ ...prev, leaders: [res.data!, ...prev.leaders] }));
+        clearError();
+        try {
+          await fetch('/api/leaders', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(res.data),
+          });
+        } catch (err) {
+          console.warn('[DataContext] Local leader sync warning:', err);
+        }
+        setDatabase((prev) => ({
+          ...prev,
+          leaders: [res.data!, ...prev.leaders.filter((l) => l.id !== res.data!.id)],
+        }));
         return true;
       }
+      recordError(res.message || 'Failed to save leader to Supabase.');
       return false;
     }
 
@@ -442,6 +482,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (res.ok) {
         const json = await res.json();
         if (json.leaders) {
+          clearError();
           setDatabase((prev) => ({ ...prev, leaders: json.leaders }));
           return true;
         }
@@ -460,12 +501,30 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const merged = existing ? { ...existing, ...leader } : (leader as Leader);
       const res = await saveLeaderInSupabase(merged, id);
       if (res.success && res.data) {
+        clearError();
+        try {
+          const putRes = await fetch(`/api/leaders/${id}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(res.data),
+          });
+          if (putRes.status === 404) {
+            await fetch('/api/leaders', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(res.data),
+            });
+          }
+        } catch (err) {
+          console.warn('[DataContext] Local leader update sync warning:', err);
+        }
         setDatabase((prev) => ({
           ...prev,
           leaders: prev.leaders.map((l) => (l.id === id ? res.data! : l)),
         }));
         return true;
       }
+      recordError(res.message || 'Failed to update leader in Supabase.');
       return false;
     }
 
@@ -528,10 +587,15 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       try {
         const res = await saveCoreCommitteePosterInSupabase(poster, id);
         if (res.success && res.data) {
+          clearError();
           savedPoster = res.data;
+        } else {
+          recordError(res.message || 'Failed to save Core Committee poster to Supabase.');
+          return false;
         }
-      } catch (e) {
-        console.warn('[DataContext] Supabase poster save notice:', e);
+      } catch (e: any) {
+        recordError(e?.message || 'Failed to save Core Committee poster to Supabase.');
+        return false;
       }
     }
 
@@ -885,9 +949,23 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (isSupabaseConfigured) {
       const res = await saveWingInSupabase(wing);
       if (res.success && res.data) {
-        setDatabase((prev) => ({ ...prev, wings: [...prev.wings, res.data!] }));
+        clearError();
+        try {
+          await fetch('/api/wings', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(res.data),
+          });
+        } catch (err) {
+          console.warn('[DataContext] Local wing sync warning:', err);
+        }
+        setDatabase((prev) => ({
+          ...prev,
+          wings: [...prev.wings.filter((w) => w.id !== res.data!.id), res.data!],
+        }));
         return true;
       }
+      recordError(res.message || 'Failed to create wing in Supabase.');
       return false;
     }
 
@@ -924,10 +1002,15 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       try {
         const res = await saveWingInSupabase(merged, id, oldChairmanPhoto, oldConvenerPhoto);
         if (res.success && res.data) {
+          clearError();
           finalWing = res.data;
+        } else {
+          recordError(res.message || 'Failed to save wing to Supabase.');
+          return false;
         }
-      } catch (e) {
-        console.error('Supabase update wing error:', e);
+      } catch (e: any) {
+        recordError(e?.message || 'Failed to save wing to Supabase.');
+        return false;
       }
     }
 
@@ -937,7 +1020,13 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(finalWing),
       });
-      if (res.ok) {
+      if (res.status === 404) {
+        await fetch('/api/wings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(finalWing),
+        });
+      } else if (res.ok) {
         const json = await res.json();
         if (json.wings) {
           setDatabase((prev) => ({ ...prev, wings: json.wings }));
@@ -1091,17 +1180,28 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (isSupabaseConfigured) {
       const res = await saveNIICSInChargeInSupabase(item);
       if (res.success && res.data) {
+        clearError();
+        try {
+          await fetch('/api/niics-incharge', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(res.data),
+          });
+        } catch (err) {
+          console.warn('[DataContext] Local NIICS sync warning:', err);
+        }
         setDatabase((prev) => ({
           ...prev,
-          niicsInCharge: [...(prev.niicsInCharge || []), res.data!],
+          niicsInCharge: [...(prev.niicsInCharge || []).filter((n) => n.id !== res.data!.id), res.data!],
         }));
         return true;
       }
+      recordError(res.message || 'Failed to save NIICS In-Charge to Supabase.');
       return false;
     }
 
     try {
-      const res = await fetch('/api/niics', {
+      const res = await fetch('/api/niics-incharge', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(item),
@@ -1109,6 +1209,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (res.ok) {
         const json = await res.json();
         if (json.niicsInCharge) {
+          clearError();
           setDatabase((prev) => ({ ...prev, niicsInCharge: json.niicsInCharge }));
           return true;
         }
@@ -1127,17 +1228,35 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const merged = existing ? { ...existing, ...item } : (item as NIICSInCharge);
       const res = await saveNIICSInChargeInSupabase(merged, id);
       if (res.success && res.data) {
+        clearError();
+        try {
+          const putRes = await fetch(`/api/niics-incharge/${id}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(res.data),
+          });
+          if (putRes.status === 404) {
+            await fetch('/api/niics-incharge', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(res.data),
+            });
+          }
+        } catch (err) {
+          console.warn('[DataContext] Local NIICS update sync warning:', err);
+        }
         setDatabase((prev) => ({
           ...prev,
           niicsInCharge: (prev.niicsInCharge || []).map((n) => (n.id === id ? res.data! : n)),
         }));
         return true;
       }
+      recordError(res.message || 'Failed to update NIICS In-Charge in Supabase.');
       return false;
     }
 
     try {
-      const res = await fetch(`/api/niics/${id}`, {
+      const res = await fetch(`/api/niics-incharge/${id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(item),
@@ -1145,6 +1264,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (res.ok) {
         const json = await res.json();
         if (json.niicsInCharge) {
+          clearError();
           setDatabase((prev) => ({ ...prev, niicsInCharge: json.niicsInCharge }));
           return true;
         }
@@ -1170,7 +1290,6 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     try {
-      await fetch(`/api/niics/${id}`, { method: 'DELETE' });
       await fetch(`/api/niics-incharge/${id}`, { method: 'DELETE' });
     } catch (err) {
       console.error(err);
@@ -1546,8 +1665,15 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const uploadMedia = async (
     file: File,
-    bucket: StorageBucket = 'gallery'
-  ): Promise<{ success: boolean; url?: string; message?: string }> => {
+    bucket: StorageBucket = 'gallery',
+    options?: { skipOptimization?: boolean }
+  ): Promise<{
+    success: boolean;
+    url?: string;
+    message?: string;
+    storage?: 'supabase' | 'local' | 'base64';
+    supabaseError?: string;
+  }> => {
     try {
       let fileToUpload = file;
       // Ensure proper image MIME type if missing or empty
@@ -1562,34 +1688,39 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         fileToUpload = new File([fileToUpload], fileToUpload.name, { type: mime });
       }
 
-      // Optimize image before upload:
-      // - Max width: 1200 px (maintain aspect ratio)
-      // - Convert JPEG to WebP when supported
-      // - Preserve transparency for PNG
-      // - Adaptive compression: start 0.82, reduce gradually until 80–100 KB, never below 0.55
-      // - Skip recompression if already below 100 KB
-      try {
-        const opt = await optimizeImageBeforeUpload(fileToUpload);
-        fileToUpload = opt.file;
-      } catch (optErr) {
-        console.warn('[uploadMedia] Optimizer notice:', optErr);
+      // Skip double compression when caller already optimized the image
+      if (!options?.skipOptimization) {
+        try {
+          const opt = await optimizeImageBeforeUpload(fileToUpload);
+          fileToUpload = opt.file;
+        } catch (optErr) {
+          console.warn('[uploadMedia] Optimizer notice:', optErr);
+        }
       }
+
+      let supabaseError: string | undefined;
 
       // 1. Primary User Requirement: Save optimized file to Supabase Storage if configured
       if (isSupabaseConfigured) {
         try {
           const cloudRes = await uploadToSupabaseStorage(fileToUpload, bucket);
           if (cloudRes.success && cloudRes.url) {
+            clearError();
             // Also store a local server backup in the background
             try {
               const formData = new FormData();
               formData.append('file', fileToUpload);
               fetch('/api/upload', { method: 'POST', body: formData }).catch(() => {});
             } catch {}
-            return { success: true, url: cloudRes.url };
+            return { success: true, url: cloudRes.url, storage: 'supabase' };
           }
-          console.warn(`[uploadMedia] Supabase Storage upload notice:`, cloudRes.message);
-        } catch (supabaseErr) {
+          supabaseError = cloudRes.message || 'Supabase Storage upload failed.';
+          recordError(supabaseError);
+          console.warn(`[uploadMedia] Supabase Storage upload notice:`, supabaseError);
+        } catch (supabaseErr: any) {
+          const msg: string = supabaseErr?.message || 'Supabase Storage upload failed.';
+          supabaseError = msg;
+          recordError(msg);
           console.warn('[uploadMedia] Supabase Storage error, falling back to local server storage:', supabaseErr);
         }
       }
@@ -1605,26 +1736,37 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (res.ok) {
           const data = await res.json();
           if (data.success && data.url) {
-            return { success: true, url: data.url };
+            return {
+              success: true,
+              url: data.url,
+              storage: 'local',
+              ...(supabaseError ? { supabaseError } : {}),
+            };
           }
         }
       } catch (serverErr) {
         console.warn('[uploadMedia] Server upload error, attempting fallbacks:', serverErr);
       }
 
-      // 2. Client-side Base64 Data URL fallback so photo upload NEVER fails or breaks
+      // 3. Client-side Base64 Data URL fallback so preview NEVER breaks
       return new Promise((resolve) => {
         const reader = new FileReader();
         reader.onload = () => {
-          resolve({ success: true, url: reader.result as string });
+          resolve({
+            success: true,
+            url: reader.result as string,
+            storage: 'base64',
+            ...(supabaseError ? { supabaseError } : {}),
+          });
         };
         reader.onerror = () => {
-          resolve({ success: false, message: 'Could not read image file.' });
+          resolve({ success: false, message: supabaseError || 'Could not read image file.' });
         };
         reader.readAsDataURL(fileToUpload);
       });
     } catch (err: any) {
       console.error('[UploadMedia Error]:', err);
+      recordError(err?.message || 'Upload failed');
       return { success: false, message: err?.message || 'Upload failed' };
     }
   };
@@ -1634,19 +1776,56 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   ========================================================================= */
 
   const addSocialLink = async (link: Omit<SocialLink, 'id'>): Promise<boolean> => {
+    const cleanUrl = normalizeSocialUrl(link.url);
+    if (!cleanUrl) {
+      recordError('Please enter a valid social media URL.');
+      return false;
+    }
+    const payload = { ...link, url: cleanUrl };
+
     if (isSupabaseConfigured) {
-      const res = await saveSocialLinkInSupabase(link);
+      const res = await saveSocialLinkInSupabase(payload);
       if (res.success && res.data) {
+        clearError();
+        try {
+          await fetch('/api/social-links', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(res.data),
+          });
+        } catch (err) {
+          console.warn('[DataContext] Local social link sync warning:', err);
+        }
         setDatabase((prev) => ({
           ...prev,
-          socialLinks: [...(prev.socialLinks || []), res.data!],
+          socialLinks: [...(prev.socialLinks || []).filter((s) => s.id !== res.data!.id), res.data!],
         }));
         return true;
       }
+      recordError(res.message || 'Failed to save social media link to Supabase.');
+      return false;
+    }
+
+    try {
+      const res = await fetch('/api/social-links', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (res.ok) {
+        const json = await res.json();
+        if (json.socialLinks) {
+          clearError();
+          setDatabase((prev) => ({ ...prev, socialLinks: json.socialLinks }));
+          return true;
+        }
+      }
+    } catch (err) {
+      console.error(err);
     }
 
     const newLink: SocialLink = {
-      ...link,
+      ...payload,
       id: `soc-${Date.now()}`,
     };
     setDatabase((prev) => ({
@@ -1657,22 +1836,83 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const updateSocialLink = async (id: string, link: Partial<SocialLink>): Promise<boolean> => {
+    const existing = (database.socialLinks || []).find((s) => s.id === id);
+    const cleanedPatch: Partial<SocialLink> = { ...link };
+    if (link.url !== undefined) {
+      const cleanUrl = normalizeSocialUrl(link.url);
+      if (!cleanUrl) {
+        recordError('Please enter a valid social media URL.');
+        return false;
+      }
+      cleanedPatch.url = cleanUrl;
+    }
+    const merged = existing ? { ...existing, ...cleanedPatch } : (cleanedPatch as SocialLink);
+
     if (isSupabaseConfigured) {
-      const existing = (database.socialLinks || []).find((s) => s.id === id);
-      const merged = existing ? { ...existing, ...link } : (link as SocialLink);
       const res = await saveSocialLinkInSupabase(merged, id);
       if (res.success && res.data) {
+        clearError();
+        try {
+          const putRes = await fetch(`/api/social-links/${id}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(res.data),
+          });
+          if (putRes.status === 404) {
+            await fetch('/api/social-links', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(res.data),
+            });
+          }
+        } catch (err) {
+          console.warn('[DataContext] Local social link update sync warning:', err);
+        }
         setDatabase((prev) => ({
           ...prev,
           socialLinks: (prev.socialLinks || []).map((s) => (s.id === id ? res.data! : s)),
         }));
         return true;
       }
+      recordError(res.message || 'Failed to update social media link in Supabase.');
+      return false;
+    }
+
+    try {
+      const res = await fetch(`/api/social-links/${id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(merged),
+      });
+      if (res.status === 404) {
+        const postRes = await fetch('/api/social-links', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...merged, id }),
+        });
+        if (postRes.ok) {
+          const json = await postRes.json();
+          if (json.socialLinks) {
+            clearError();
+            setDatabase((prev) => ({ ...prev, socialLinks: json.socialLinks }));
+            return true;
+          }
+        }
+      } else if (res.ok) {
+        const json = await res.json();
+        if (json.socialLinks) {
+          clearError();
+          setDatabase((prev) => ({ ...prev, socialLinks: json.socialLinks }));
+          return true;
+        }
+      }
+    } catch (err) {
+      console.error(err);
     }
 
     setDatabase((prev) => ({
       ...prev,
-      socialLinks: (prev.socialLinks || []).map((s) => (s.id === id ? { ...s, ...link } : s)),
+      socialLinks: (prev.socialLinks || []).map((s) => (s.id === id ? { ...s, ...cleanedPatch } : s)),
     }));
     return true;
   };
@@ -1680,13 +1920,17 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const deleteSocialLink = async (id: string): Promise<boolean> => {
     if (isSupabaseConfigured) {
       const res = await deleteSocialLinkInSupabase(id);
-      if (res.success) {
-        setDatabase((prev) => ({
-          ...prev,
-          socialLinks: (prev.socialLinks || []).filter((s) => s.id !== id),
-        }));
-        return true;
+      if (!res.success) {
+        recordError(res.message || 'Failed to delete social media link from Supabase.');
+        return false;
       }
+      clearError();
+    }
+
+    try {
+      await fetch(`/api/social-links/${id}`, { method: 'DELETE' });
+    } catch (err) {
+      console.error(err);
     }
 
     setDatabase((prev) => ({
@@ -1841,6 +2085,8 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         database,
         loading,
         error,
+        getLastError,
+        clearError,
         refreshData: fetchContent,
         updateHomepage,
         addPillar,

@@ -7,82 +7,17 @@ import {
   MapPin,
   Phone,
   Mail,
-  Instagram,
-  Youtube,
-  Facebook,
-  Twitter,
-  Linkedin,
-  MessageCircle,
-  Send,
-  Globe,
   Shield,
   ArrowUp,
   Heart,
 } from 'lucide-react';
+import { SocialMediaIcons } from './SocialMediaIcons';
 
 export const Footer: React.FC = () => {
   const { handleLogoClick, isAdminLoggedIn, setActiveView } = useAuth();
   const { navigateTo } = useNavigation();
   const { database } = useData();
   const contactSettings = database.contactSettings;
-
-  const socialLinks =
-    database.socialLinks && database.socialLinks.length > 0
-      ? database.socialLinks.filter((s) => s.isActive !== false)
-      : [
-          { id: 'soc-1', platform: 'Instagram', url: 'https://instagram.com', icon: 'instagram' },
-          { id: 'soc-2', platform: 'YouTube', url: 'https://youtube.com', icon: 'youtube' },
-          { id: 'soc-3', platform: 'Facebook', url: 'https://facebook.com', icon: 'facebook' },
-        ];
-
-  const renderSocialIcon = (iconName: string) => {
-    const norm = (iconName || '').toLowerCase().trim();
-    switch (norm) {
-      case 'instagram':
-        return <Instagram className="w-4 h-4" />;
-      case 'youtube':
-        return <Youtube className="w-4 h-4" />;
-      case 'facebook':
-        return <Facebook className="w-4 h-4" />;
-      case 'twitter':
-      case 'x':
-        return <Twitter className="w-4 h-4" />;
-      case 'linkedin':
-        return <Linkedin className="w-4 h-4" />;
-      case 'whatsapp':
-        return <MessageCircle className="w-4 h-4" />;
-      case 'telegram':
-        return <Send className="w-4 h-4" />;
-      case 'globe':
-      case 'website':
-        return <Globe className="w-4 h-4" />;
-      default:
-        return <Globe className="w-4 h-4" />;
-    }
-  };
-
-  const getSocialHoverClass = (iconName: string) => {
-    const norm = (iconName || '').toLowerCase().trim();
-    switch (norm) {
-      case 'instagram':
-        return 'hover:text-rose-400 hover:border-rose-500/40';
-      case 'youtube':
-        return 'hover:text-red-500 hover:border-red-500/40';
-      case 'facebook':
-        return 'hover:text-blue-400 hover:border-blue-500/40';
-      case 'twitter':
-      case 'x':
-        return 'hover:text-white hover:border-stone-600';
-      case 'linkedin':
-        return 'hover:text-sky-400 hover:border-sky-500/40';
-      case 'whatsapp':
-        return 'hover:text-emerald-400 hover:border-emerald-500/40';
-      case 'telegram':
-        return 'hover:text-sky-400 hover:border-sky-500/40';
-      default:
-        return 'hover:text-emerald-400 hover:border-emerald-500/40';
-    }
-  };
 
   const scrollToTop = () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -132,22 +67,7 @@ export const Footer: React.FC = () => {
             </p>
 
             {/* Social media handles (Dynamic & configurable via Admin Panel) */}
-            <div className="flex items-center flex-wrap gap-2.5 pt-2">
-              {socialLinks.map((item) => (
-                <a
-                  key={`footer-soc-${item.id}`}
-                  href={item.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className={`w-8 h-8 rounded-lg bg-white border border-stone-200 shadow-xs flex items-center justify-center text-stone-600 hover:text-emerald-700 hover:border-emerald-500 transition-colors ${getSocialHoverClass(
-                    item.icon || item.platform
-                  )}`}
-                  title={item.platform}
-                >
-                  {renderSocialIcon(item.icon || item.platform)}
-                </a>
-              ))}
-            </div>
+            <SocialMediaIcons links={database.socialLinks} variant="footer" keyPrefix="footer-soc" />
           </div>
 
           {/* Col 3: Quick Links */}

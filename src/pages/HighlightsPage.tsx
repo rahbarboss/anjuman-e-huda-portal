@@ -131,12 +131,18 @@ export const HighlightsPage: React.FC = () => {
               >
                 {/* 4:3 Aspect Ratio Image with Category Badge & Hover Download */}
                 <div className="relative aspect-[4/3] overflow-hidden bg-stone-100">
-                  <img
-                    src={hl.imageUrl}
-                    alt={hl.title}
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                    loading="lazy"
-                  />
+                  {hl.imageUrl ? (
+                    <img
+                      src={hl.imageUrl}
+                      alt={hl.title}
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                      loading="lazy"
+                    />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center text-stone-400">
+                      <ImageIcon className="w-10 h-10" />
+                    </div>
+                  )}
                   <div className="absolute inset-0 bg-gradient-to-t from-stone-900/70 via-transparent to-transparent opacity-80" />
 
                   {/* Top-Left Category Badge */}

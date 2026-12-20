@@ -221,12 +221,18 @@ export const LatestProgramsAndAnnouncements: React.FC<Props> = () => {
                 >
                   {/* 4:3 Aspect Ratio poster/photo container */}
                   <div className="aspect-[4/3] w-full relative overflow-hidden bg-stone-100">
-                    <img
-                      src={prog.banner}
-                      alt={prog.title}
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 select-none"
-                      loading="lazy"
-                    />
+                    {prog.banner ? (
+                      <img
+                        src={prog.banner}
+                        alt={prog.title}
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 select-none"
+                        loading="lazy"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center text-stone-400">
+                        <Calendar className="w-10 h-10" />
+                      </div>
+                    )}
                     {/* Gradient shadow */}
                     <div className="absolute inset-0 bg-gradient-to-t from-stone-900/80 via-transparent to-transparent" />
 

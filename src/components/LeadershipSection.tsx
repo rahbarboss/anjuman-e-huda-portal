@@ -121,12 +121,16 @@ export const LeadershipSection: React.FC = () => {
                   <div className="relative grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
                     {/* Left: Dynamic Portrait with Luxury Frame */}
                     <div className="lg:col-span-4 flex flex-col items-center">
-                      <div className="relative w-full max-w-[280px] lg:max-w-none aspect-[4/5] rounded-2xl overflow-hidden ring-4 ring-amber-400/40 group-hover:ring-amber-500/60 shadow-lg transition-all duration-500 bg-stone-100">
-                        <img
-                          src={inCharge.photo}
-                          alt={inCharge.name}
-                          className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-500"
-                        />
+                      <div className="relative w-full max-w-[280px] lg:max-w-none aspect-[4/5] rounded-2xl overflow-hidden ring-4 ring-amber-400/40 group-hover:ring-amber-500/60 shadow-lg transition-all duration-500 bg-stone-100 flex items-center justify-center">
+                        {inCharge.photo ? (
+                          <img
+                            src={inCharge.photo}
+                            alt={inCharge.name}
+                            className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-500"
+                          />
+                        ) : (
+                          <User className="w-20 h-20 text-stone-400" />
+                        )}
                         {/* Shimmer gradient overlay at bottom */}
                         <div className="absolute inset-0 bg-gradient-to-t from-stone-900/80 via-transparent to-transparent opacity-80" />
 
@@ -299,14 +303,18 @@ export const LeadershipSection: React.FC = () => {
                       setPosterModalOpen(true);
                       setPosterZoomLevel(1);
                     }}
-                    className="relative w-full aspect-[1/1.414] rounded-2xl overflow-hidden bg-stone-100 border-2 border-emerald-600/30 group-hover:border-emerald-500 shadow-md cursor-pointer transition-all duration-300 group-hover:shadow-lg"
+                    className="relative w-full aspect-[1/1.414] rounded-2xl overflow-hidden bg-stone-100 border-2 border-emerald-600/30 group-hover:border-emerald-500 shadow-md cursor-pointer transition-all duration-300 group-hover:shadow-lg flex items-center justify-center"
                     title="Click to view full A4 Poster in HD Lightbox"
                   >
-                    <img
-                      src={currentPoster.posterUrl}
-                      alt={currentPoster.title || `Core Committee Poster ${selectedTenure}`}
-                      className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-500"
-                    />
+                    {currentPoster.posterUrl ? (
+                      <img
+                        src={currentPoster.posterUrl}
+                        alt={currentPoster.title || `Core Committee Poster ${selectedTenure}`}
+                        className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-500"
+                      />
+                    ) : (
+                      <FileText className="w-16 h-16 text-stone-400" />
+                    )}
 
                     {/* Gradient overlay on hover with clear Inspect hint */}
                     <div className="absolute inset-0 bg-gradient-to-t from-stone-950/90 via-stone-950/40 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex flex-col justify-end p-5 text-center">
@@ -599,11 +607,18 @@ export const LeadershipSection: React.FC = () => {
                 onDoubleClick={() => setPosterZoomLevel((prev) => (prev === 1 ? 1.5 : 1))}
                 title="Double-click to toggle Full Size (1:1)"
               >
-                <img
-                  src={currentPoster.posterUrl}
-                  alt={currentPoster.title || 'Core Committee Poster'}
-                  className="w-auto h-auto max-h-[85vh] max-w-[95vw] object-contain"
-                />
+                {currentPoster.posterUrl ? (
+                  <img
+                    src={currentPoster.posterUrl}
+                    alt={currentPoster.title || 'Core Committee Poster'}
+                    className="w-auto h-auto max-h-[85vh] max-w-[95vw] object-contain"
+                  />
+                ) : (
+                  <div className="p-12 text-stone-400 flex flex-col items-center gap-2">
+                    <FileText className="w-12 h-12" />
+                    <span className="text-xs">No poster image available</span>
+                  </div>
+                )}
               </div>
             </div>
           </div>

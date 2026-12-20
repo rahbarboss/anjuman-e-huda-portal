@@ -9,12 +9,15 @@ VALUES
   ('events', 'events', true, 10485760, ARRAY['image/jpeg', 'image/png', 'image/webp', 'image/avif']),
   ('notices', 'notices', true, 10485760, ARRAY['image/jpeg', 'image/png', 'image/webp', 'application/pdf']),
   ('activities', 'activities', true, 10485760, ARRAY['image/jpeg', 'image/png', 'image/webp']),
-  ('members', 'members', true, 5242880, ARRAY['image/jpeg', 'image/png', 'image/webp']),
+  ('members', 'members', true, 10485760, ARRAY['image/jpeg', 'image/png', 'image/webp', 'image/avif', 'image/gif']),
   ('gallery', 'gallery', true, 15728640, ARRAY['image/jpeg', 'image/png', 'image/webp']),
   ('posters', 'posters', true, 15728640, ARRAY['image/jpeg', 'image/png', 'image/webp']),
   ('documents', 'documents', true, 26214400, ARRAY['application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document']),
   ('logos', 'logos', true, 5242880, ARRAY['image/jpeg', 'image/png', 'image/webp', 'image/svg+xml'])
-ON CONFLICT (id) DO UPDATE SET public = true;
+ON CONFLICT (id) DO UPDATE SET
+  public = true,
+  file_size_limit = EXCLUDED.file_size_limit,
+  allowed_mime_types = EXCLUDED.allowed_mime_types;
 
 -- 2. Drop existing policies to prevent conflicts
 DROP POLICY IF EXISTS "Public Read Website Assets" ON storage.objects;

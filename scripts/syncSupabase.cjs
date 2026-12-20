@@ -62,34 +62,18 @@ async function fullSync() {
 
     // 2. Leaders (from Supabase 'members')
     if (membersRes.data && membersRes.data.length > 0) {
-      currentDb.leaders = membersRes.data.map(m => {
-        let photo = m.photo || '';
-        // If photo matches the whatsapp pattern, use the 200 OK storage URL
-        if (m.id === 'mbr_1790513192534') {
-          photo = 'https://zfvyxvajgnodiatiqyoh.supabase.co/storage/v1/object/public/members/1790513168625_whatsapp_image_2026_09_27_at_5_42_03_pm.jpeg';
-        } else if (m.id === 'mbr_1790513273181') {
-          photo = 'https://zfvyxvajgnodiatiqyoh.supabase.co/storage/v1/object/public/members/1790513240766_whatsapp_image_2026_09_27_at_5_42_49_pm.webp';
-        } else if (m.id === 'mbr_1790513359652') {
-          photo = 'https://zfvyxvajgnodiatiqyoh.supabase.co/storage/v1/object/public/members/1790513358092_whatsapp_image_2026_09_27_at_5_41_23_pm.jpeg';
-        } else if (m.id === 'mbr_1790513339531') {
-          photo = 'https://zfvyxvajgnodiatiqyoh.supabase.co/storage/v1/object/public/members/1790513336999_whatsapp_image_2026_09_27_at_5_42_27_pm.webp';
-        } else if (m.id === 'mbr_1790960830424') {
-          photo = 'https://zfvyxvajgnodiatiqyoh.supabase.co/storage/v1/object/public/members/1790960804254_gulshad.webp';
-        }
-
-        return {
-          id: m.id,
-          name: m.name,
-          role: m.role,
-          tenure: m.tenure || '2026-27',
-          photo: photo,
-          department: m.department || '',
-          quote: m.quote || '',
-          email: m.email || '',
-          phone: m.phone || '',
-          order: typeof m.order_index === 'number' ? m.order_index : (typeof m.order === 'number' ? m.order : undefined),
-        };
-      });
+      currentDb.leaders = membersRes.data.map(m => ({
+        id: m.id,
+        name: m.name,
+        role: m.role,
+        tenure: m.tenure || '2026-27',
+        photo: m.photo || '',
+        department: m.department || '',
+        quote: m.quote || '',
+        email: m.email || '',
+        phone: m.phone || '',
+        order: typeof m.order_index === 'number' ? m.order_index : (typeof m.order === 'number' ? m.order : undefined),
+      }));
       console.log(`[Supabase Sync] Synced ${currentDb.leaders.length} leaders`);
     }
 
@@ -112,22 +96,15 @@ async function fullSync() {
         id: n.id,
         name: n.name,
         designation: n.designation || 'Central NIICS In-Charge',
-        tenure: '2026-27',
-        photo: 'https://zfvyxvajgnodiatiqyoh.supabase.co/storage/v1/object/public/members/1790959869831_ali_ustad.jpeg',
-        department: n.department || 'Central NIICS In-Charge & Academic Harmonization',
-        jurisdiction: n.jurisdiction || 'Supervisory Jurisdiction across all 6 Recognized Off-Campuses',
-        campuses: n.campuses || [
-          'DH NIICS Chemmad',
-          'DH NIICS Hangal',
-          'DH NIICS Punganur',
-          'DH NIICS Maharashtra',
-          'DH NIICS Assam',
-          'DH NIICS West Bengal'
-        ],
+        tenure: n.tenure || '2026-27',
+        photo: n.photo || '',
+        department: n.department || '',
+        jurisdiction: n.jurisdiction || '',
+        campuses: Array.isArray(n.campuses) ? n.campuses : [],
         quote: n.quote || '',
-        email: n.email || 'muhammedalihudawi@gmail.com',
-        phone: n.phone || '7070502477',
-        officeLocation: n.office_location || 'DARUL HUDA ISLAMIC UNIVERSITY',
+        email: n.email || '',
+        phone: n.phone || '',
+        officeLocation: n.office_location || '',
       }));
       console.log(`[Supabase Sync] Synced ${currentDb.niicsInCharge.length} NIICS In-Charge`);
     }

@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
 import { MapPin, Phone, Mail, Clock, Send, CheckCircle2, MessageSquare } from 'lucide-react';
 import { useData } from '../context/DataContext';
+import { SocialMediaIcons, getActiveSocialLinks } from './SocialMediaIcons';
 
 export const ContactSection: React.FC = () => {
   const { database } = useData();
   const contactSettings = database.contactSettings;
+  const activeSocialLinks = getActiveSocialLinks(database.socialLinks);
   const [formData, setFormData] = useState({
     name: '',
     department: '',
@@ -105,6 +107,14 @@ export const ContactSection: React.FC = () => {
                   </p>
                 </div>
               </div>
+              {activeSocialLinks.length > 0 && (
+                <div className="pt-4 border-t border-stone-200 space-y-3">
+                  <h4 className="text-xs font-bold text-stone-600 uppercase font-mono">
+                    Official Social Media
+                  </h4>
+                  <SocialMediaIcons links={database.socialLinks} variant="compact" keyPrefix="contact-sec-soc" />
+                </div>
+              )}
             </div>
           </div>
 

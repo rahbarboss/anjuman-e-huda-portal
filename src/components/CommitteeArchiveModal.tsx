@@ -114,11 +114,17 @@ export const CommitteeArchiveModal: React.FC<CommitteeArchiveModalProps> = ({ is
                   >
                     <div>
                       <div className="flex items-center gap-4 mb-4">
-                        <img
-                          src={leader.photo}
-                          alt={leader.name}
-                          className="w-16 h-16 rounded-xl object-cover border border-stone-200 shrink-0 group-hover:border-emerald-400 transition-colors"
-                        />
+                        {leader.photo ? (
+                          <img
+                            src={leader.photo}
+                            alt={leader.name}
+                            className="w-16 h-16 rounded-xl object-cover border border-stone-200 shrink-0 group-hover:border-emerald-400 transition-colors"
+                          />
+                        ) : (
+                          <div className="w-16 h-16 rounded-xl bg-stone-100 border border-stone-200 shrink-0 flex items-center justify-center text-emerald-700">
+                            <UserCheck className="w-7 h-7" />
+                          </div>
+                        )}
                         <div>
                           <span className="inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase font-mono tracking-wider bg-emerald-50 text-emerald-800 border border-emerald-200 mb-1">
                             {leader.role}

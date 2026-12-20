@@ -123,11 +123,13 @@ export const HeroSection: React.FC = () => {
                     <div className="relative w-full h-full grid grid-cols-2 overflow-hidden bg-stone-950">
                       {/* Left Portrait Image */}
                       <div className="relative w-full h-full overflow-hidden flex items-center justify-center border-r border-stone-900">
-                        <img
-                          src={currentBanner.imageUrl}
-                          alt={currentBanner.title || 'Portrait Banner Left'}
-                          className="w-full h-full object-cover object-center"
-                        />
+                        {currentBanner.imageUrl && (
+                          <img
+                            src={currentBanner.imageUrl}
+                            alt={currentBanner.title || 'Portrait Banner Left'}
+                            className="w-full h-full object-cover object-center"
+                          />
+                        )}
                         {currentBanner.linkUrl && (
                           <a
                             href={currentBanner.linkUrl}
@@ -146,11 +148,13 @@ export const HeroSection: React.FC = () => {
 
                       {/* Right Portrait Image */}
                       <div className="relative w-full h-full overflow-hidden flex items-center justify-center">
-                        <img
-                          src={currentBanner.imageUrl2 || currentBanner.imageUrl}
-                          alt={currentBanner.title2 || currentBanner.title || 'Portrait Banner Right'}
-                          className="w-full h-full object-cover object-center"
-                        />
+                        {(currentBanner.imageUrl2 || currentBanner.imageUrl) && (
+                          <img
+                            src={currentBanner.imageUrl2 || currentBanner.imageUrl}
+                            alt={currentBanner.title2 || currentBanner.title || 'Portrait Banner Right'}
+                            className="w-full h-full object-cover object-center"
+                          />
+                        )}
                         {(currentBanner.linkUrl2 || currentBanner.linkUrl) && (
                           <a
                             href={currentBanner.linkUrl2 || currentBanner.linkUrl}
@@ -170,11 +174,13 @@ export const HeroSection: React.FC = () => {
                   ) : (
                     /* Landscape Banner: Full widescreen crisp presentation completely filling width */
                     <div className="relative w-full h-full flex items-center justify-center overflow-hidden bg-stone-950">
-                      <img
-                        src={currentBanner.imageUrl}
-                        alt={currentBanner.title || 'Landscape Banner'}
-                        className="w-full h-full object-cover object-center bg-stone-950"
-                      />
+                      {currentBanner.imageUrl && (
+                        <img
+                          src={currentBanner.imageUrl}
+                          alt={currentBanner.title || 'Landscape Banner'}
+                          className="w-full h-full object-cover object-center bg-stone-950"
+                        />
+                      )}
                       {currentBanner.linkUrl && (
                         <a
                           href={currentBanner.linkUrl}

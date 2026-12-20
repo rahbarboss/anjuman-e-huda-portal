@@ -14,11 +14,14 @@ import {
   Home,
   MessageSquare,
   AlertCircle,
+  Share2,
 } from 'lucide-react';
+import { SocialMediaIcons, getActiveSocialLinks } from '../components/SocialMediaIcons';
 
 export const ContactPage: React.FC = () => {
   const { database, addInquiry } = useData();
-  const { contactSettings } = database;
+  const { contactSettings, socialLinks } = database;
+  const activeSocialLinks = getActiveSocialLinks(socialLinks);
   const { navigateTo } = useNavigation();
 
   const [form, setForm] = useState({
@@ -157,6 +160,24 @@ export const ContactPage: React.FC = () => {
                 </div>
               </div>
             </div>
+
+            {/* Official Social Media Channels */}
+            {activeSocialLinks.length > 0 && (
+              <div className="p-6 rounded-2xl bg-stone-50 border border-stone-200 shadow-xs space-y-4">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-white border border-stone-200 text-emerald-700 flex items-center justify-center shadow-xs shrink-0">
+                    <Share2 className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-bold text-stone-900">Official Social Media</h3>
+                    <span className="text-[11px] text-stone-500 font-mono">
+                      Follow & connect directly
+                    </span>
+                  </div>
+                </div>
+                <SocialMediaIcons links={socialLinks} variant="card" keyPrefix="contact-page-soc" />
+              </div>
+            )}
 
             {/* Emergency & Redressal Commitment */}
             <div className="p-6 rounded-2xl bg-emerald-50/70 border border-emerald-200 text-xs text-stone-700 space-y-2 shadow-xs">
