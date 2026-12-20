@@ -22,7 +22,7 @@ import {
   BannerOrientation,
 } from '../types';
 import { initialDatabase, defaultTelemetrySettings, defaultCoreCommitteeWing, defaultBanners } from '../defaultData';
-import { isSupabaseConfigured } from '../lib/supabase';
+import { isSupabaseConfigured, initSupabaseFromRuntimeConfig } from '../lib/supabase';
 import { optimizeImageBeforeUpload } from '../utils/imageOptimizer';
 import { normalizeSocialUrl } from '../components/SocialMediaIcons';
 import {
@@ -141,12 +141,47 @@ const DataContext = createContext<DataContextType | null>(null);
 const CACHE_KEY = 'anjuman_database_cache_v4';
 
 const sanitizeWings = (wings: Wing[] = []): Wing[] => {
+  if (!Array.isArray(wings)) return [];
   return wings.filter(
     (w) =>
+      w &&
       w.id !== 'wing-iic' &&
       !(w.name && w.name.includes('Islamic Information Centre')) &&
       !(w.id?.startsWith('wing-') && w.id !== 'core-committee' && !w.id.startsWith('wing_'))
   );
+};
+
+const safeArray = <T,>(arr: any, fallback: T[] = []): T[] => {
+  if (!Array.isArray(arr)) return fallback;
+  return arr.filter((item) => item && typeof item === 'object');
+};
+
+const normalizeDatabase = (raw: any): AppDatabase => {
+  return {
+    ...initialDatabase,
+    ...raw,
+    homepage: {
+      ...initialDatabase.homepage,
+      ...(raw?.homepage && typeof raw.homepage === 'object' ? raw.homepage : {}),
+    },
+    announcements: safeArray(raw?.announcements, []),
+    leaders: safeArray(raw?.leaders, []),
+    programs: safeArray(raw?.programs, []),
+    highlights: safeArray(raw?.highlights, []),
+    wings: sanitizeWings(safeArray(raw?.wings, [])),
+    niicsInCharge: safeArray(raw?.niicsInCharge, []),
+    coreCommitteePosters: safeArray(raw?.coreCommitteePosters, []),
+    wingPrograms: safeArray(raw?.wingPrograms, []),
+    inquiries: safeArray(raw?.inquiries, []),
+    pillars: Array.isArray(raw?.pillars) ? safeArray(raw.pillars, []) : (initialDatabase.pillars || []),
+    socialLinks: Array.isArray(raw?.socialLinks) ? safeArray(raw.socialLinks, []) : (initialDatabase.socialLinks || []),
+    banners: raw?.banners === undefined ? defaultBanners : safeArray(raw.banners, []),
+    telemetry: raw?.telemetry && typeof raw.telemetry === 'object' ? raw.telemetry : (initialDatabase.telemetry || defaultTelemetrySettings),
+    contactSettings: {
+      ...initialDatabase.contactSettings,
+      ...(raw?.contactSettings && typeof raw.contactSettings === 'object' ? raw.contactSettings : {}),
+    },
+  };
 };
 
 const getInitialDatabase = (): AppDatabase => {
@@ -156,16 +191,7 @@ const getInitialDatabase = (): AppDatabase => {
       if (cached) {
         const parsed = JSON.parse(cached);
         if (parsed && typeof parsed === 'object' && parsed.homepage && Array.isArray(parsed.programs)) {
-          if (Array.isArray(parsed.wings)) {
-            parsed.wings = sanitizeWings(parsed.wings);
-          }
-          if (parsed.banners === undefined) {
-            parsed.banners = defaultBanners;
-          }
-          if (parsed.coreCommitteePosters === undefined) {
-            parsed.coreCommitteePosters = [];
-          }
-          return parsed;
+          return normalizeDatabase(parsed);
         }
       }
     } catch {}
@@ -216,68 +242,93 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setDatabase(updater);
   };
 
-  const fetchContent = async () => {
+  const lastCloudFetchRef = useRef<number>(0);
+  const fetchInFlightRef = useRef<boolean>(false);
+
+  const fetchContent = async (opts?: { background?: boolean }) => {
+    if (fetchInFlightRef.current) return;
+    fetchInFlightRef.current = true;
+
     try {
-      // 1. FAST LOCAL SYNC (Takes 3-5ms): Load from local server immediately!
-      // This displays the Admin's full uploaded data immediately without waiting 7-10 seconds!
-      try {
-        const res = await fetch('/api/content');
-        if (res.ok) {
-          const localData = await res.json();
-          if (localData && localData.homepage) {
-            if (Array.isArray(localData.wings)) {
-              localData.wings = sanitizeWings(localData.wings);
-            }
-            if (localData.banners === undefined) {
-              localData.banners = defaultBanners;
-            }
-            if (localData.coreCommitteePosters === undefined) {
-              localData.coreCommitteePosters = [];
-            }
-            setDatabase(localData);
-            saveToLocalCache(localData);
-          }
-        }
-      } catch (localErr) {
-        console.warn('[DataContext] Local API fetch notice:', localErr);
+      // Ensure runtime Supabase credentials (from server env via /api/public-config) are loaded
+      if (!isSupabaseConfigured) {
+        await initSupabaseFromRuntimeConfig();
       }
 
-      // 2. BACKGROUND CLOUD SYNC: If Supabase is configured, check for any remote updates in background
-      if (isSupabaseConfigured) {
+      let cloudApplied = false;
+
+      // 1. Start local /api/content fetch for fast initial paint (never cached)
+      const localTask = (async () => {
         try {
-          const cloudPromise = fetchContentFromSupabase();
-          // Timeout after 3.5 seconds so cloud queries never freeze or delay the UI
-          const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 3500));
-          const cloudData = await Promise.race([cloudPromise, timeoutPromise]);
-          if (cloudData && cloudData.homepage) {
-            if (Array.isArray(cloudData.wings)) {
-              cloudData.wings = sanitizeWings(cloudData.wings);
+          const res = await fetch('/api/content', { cache: 'no-store' });
+          if (res.ok && !cloudApplied) {
+            const localData = await res.json();
+            if (localData && localData.homepage && !cloudApplied) {
+              const normalizedLocal = normalizeDatabase(localData);
+              if (!opts?.background || !isSupabaseConfigured) {
+                setDatabase(normalizedLocal);
+                saveToLocalCache(normalizedLocal);
+              }
             }
-            if (cloudData.banners === undefined) {
-              cloudData.banners = defaultBanners;
-            }
-            setDatabase(cloudData);
-            saveToLocalCache(cloudData);
-            // Sync cloud data back to local server so db.json stays fresh on disk
-            fetch('/api/content', {
-              method: 'PUT',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(cloudData),
-            }).catch(() => {});
           }
-        } catch (cloudErr) {
-          console.warn('[DataContext] Supabase background sync notice:', cloudErr);
+        } catch (localErr) {
+          console.warn('[DataContext] Local API fetch notice:', localErr);
         }
-      }
+      })();
+
+      // 2. Authoritative Cloud Sync: always await Supabase (generous 15s cap instead of destructive 3.5s abort)
+      const cloudTask = isSupabaseConfigured
+        ? (async () => {
+            try {
+              const cloudData = await Promise.race([
+                fetchContentFromSupabase(),
+                new Promise<null>((resolve) => setTimeout(() => resolve(null), 15000)),
+              ]);
+              if (cloudData && cloudData.homepage) {
+                cloudApplied = true;
+                lastCloudFetchRef.current = Date.now();
+                const normalizedCloud = normalizeDatabase(cloudData);
+                setDatabase(normalizedCloud);
+                saveToLocalCache(normalizedCloud);
+                // Sync cloud data back to local server so db.json stays fresh on disk
+                fetch('/api/content', {
+                  method: 'PUT',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify(normalizedCloud),
+                }).catch(() => {});
+              }
+            } catch (cloudErr) {
+              console.warn('[DataContext] Supabase sync notice:', cloudErr);
+            }
+          })()
+        : Promise.resolve();
+
+      await Promise.all([localTask, cloudTask]);
     } catch (err: any) {
       console.warn('[DataContext] Content fetch error:', err?.message || err);
     } finally {
+      fetchInFlightRef.current = false;
       setLoading(false);
     }
   };
 
   useEffect(() => {
     fetchContent();
+
+    // Auto-refresh when returning to the tab so remote admin edits/deletes appear immediately
+    const MIN_REFRESH_INTERVAL_MS = 15000;
+    const handleFocusRefresh = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (Date.now() - lastCloudFetchRef.current < MIN_REFRESH_INTERVAL_MS) return;
+      fetchContent({ background: true });
+    };
+
+    window.addEventListener('focus', handleFocusRefresh);
+    document.addEventListener('visibilitychange', handleFocusRefresh);
+    return () => {
+      window.removeEventListener('focus', handleFocusRefresh);
+      document.removeEventListener('visibilitychange', handleFocusRefresh);
+    };
   }, []);
 
   /* =========================================================================
@@ -630,11 +681,13 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const deleteCoreCommitteePoster = async (id: string, posterUrl?: string): Promise<boolean> => {
     if (isSupabaseConfigured) {
-      try {
-        await deleteCoreCommitteePosterInSupabase(id, posterUrl);
-      } catch (e) {
-        console.warn('[DataContext] Supabase poster delete notice:', e);
+      const res = await deleteCoreCommitteePosterInSupabase(id, posterUrl);
+      if (!res.success) {
+        const msg: string = res.message || 'Failed to delete Core Committee poster from Supabase.';
+        recordError(msg);
+        return false;
       }
+      clearError();
     }
 
     // Delete from local backend server
@@ -658,14 +711,14 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const addProgram = async (program: Omit<Program, 'id'>): Promise<boolean> => {
     let savedProg: Program | null = null;
     if (isSupabaseConfigured) {
-      try {
-        const res = await saveProgramInSupabase(program);
-        if (res.success && res.data) {
-          savedProg = res.data;
-        }
-      } catch (e) {
-        console.warn('[DataContext] Supabase program save notice:', e);
+      const res = await saveProgramInSupabase(program);
+      if (!res.success || !res.data) {
+        const msg: string = res.message || 'Failed to save program to Supabase.';
+        recordError(msg);
+        return false;
       }
+      clearError();
+      savedProg = res.data;
     }
 
     const payload = savedProg || { ...program, id: `prg-${Date.now()}` };
@@ -676,7 +729,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      if (res.ok) {
+      if (res.ok && !savedProg) {
         const json = await res.json();
         if (json.programs) {
           applyDatabaseUpdate((prev) => ({ ...prev, programs: json.programs }));
@@ -692,23 +745,27 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const updateProgram = async (id: string, program: Partial<Program>): Promise<boolean> => {
+    let updatedProg: Program | null = null;
     if (isSupabaseConfigured) {
-      try {
-        const existing = database.programs.find((p) => p.id === id);
-        const merged = existing ? { ...existing, ...program } : (program as Program);
-        await saveProgramInSupabase(merged, id);
-      } catch (e) {
-        console.warn('[DataContext] Supabase program update notice:', e);
+      const existing = database.programs.find((p) => p.id === id);
+      const merged = existing ? { ...existing, ...program } : (program as Program);
+      const res = await saveProgramInSupabase(merged, id);
+      if (!res.success) {
+        const msg: string = res.message || 'Failed to update program in Supabase.';
+        recordError(msg);
+        return false;
       }
+      clearError();
+      updatedProg = res.data || merged;
     }
 
     try {
       const res = await fetch(`/api/programs/${id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(program),
+        body: JSON.stringify(updatedProg || program),
       });
-      if (res.ok) {
+      if (res.ok && !updatedProg) {
         const json = await res.json();
         if (json.programs) {
           applyDatabaseUpdate((prev) => ({ ...prev, programs: json.programs }));
@@ -721,19 +778,21 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     applyDatabaseUpdate((prev) => ({
       ...prev,
-      programs: prev.programs.map((p) => (p.id === id ? { ...p, ...program } : p)),
+      programs: prev.programs.map((p) => (p.id === id ? (updatedProg || { ...p, ...program }) : p)),
     }));
     return true;
   };
 
   const deleteProgram = async (id: string): Promise<boolean> => {
     if (isSupabaseConfigured) {
-      try {
-        const existing = database.programs.find((p) => p.id === id);
-        await deleteProgramInSupabase(id, existing?.banner);
-      } catch (e) {
-        console.error('Supabase delete program error:', e);
+      const existing = database.programs.find((p) => p.id === id);
+      const res = await deleteProgramInSupabase(id, existing?.banner);
+      if (!res.success) {
+        const msg: string = res.message || 'Failed to delete program from Supabase.';
+        recordError(msg);
+        return false;
       }
+      clearError();
     }
 
     try {
@@ -756,11 +815,21 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const addAnnouncement = async (announcement: Omit<Announcement, 'id'>): Promise<boolean> => {
     if (isSupabaseConfigured) {
       const res = await saveAnnouncementInSupabase(announcement);
-      if (res.success && res.data) {
-        setDatabase((prev) => ({ ...prev, announcements: [res.data!, ...prev.announcements] }));
-        return true;
+      if (!res.success || !res.data) {
+        const msg: string = res.message || 'Failed to save announcement to Supabase.';
+        recordError(msg);
+        return false;
       }
-      return false;
+      clearError();
+      try {
+        await fetch('/api/announcements', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(res.data),
+        });
+      } catch {}
+      setDatabase((prev) => ({ ...prev, announcements: [res.data!, ...prev.announcements] }));
+      return true;
     }
 
     try {
@@ -789,14 +858,24 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const existing = database.announcements.find((a) => a.id === id);
       const merged = existing ? { ...existing, ...announcement } : (announcement as Announcement);
       const res = await saveAnnouncementInSupabase(merged, id);
-      if (res.success && res.data) {
-        setDatabase((prev) => ({
-          ...prev,
-          announcements: prev.announcements.map((a) => (a.id === id ? res.data! : a)),
-        }));
-        return true;
+      if (!res.success || !res.data) {
+        const msg: string = res.message || 'Failed to update announcement in Supabase.';
+        recordError(msg);
+        return false;
       }
-      return false;
+      clearError();
+      try {
+        await fetch(`/api/announcements/${id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(res.data),
+        });
+      } catch {}
+      setDatabase((prev) => ({
+        ...prev,
+        announcements: prev.announcements.map((a) => (a.id === id ? res.data! : a)),
+      }));
+      return true;
     }
 
     try {
@@ -824,12 +903,14 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const deleteAnnouncement = async (id: string): Promise<boolean> => {
     if (isSupabaseConfigured) {
-      try {
-        const existing = database.announcements.find((a) => a.id === id);
-        await deleteAnnouncementInSupabase(id, existing?.fileUrl, existing?.imageUrl);
-      } catch (e) {
-        console.error('Supabase delete announcement error:', e);
+      const existing = database.announcements.find((a) => a.id === id);
+      const res = await deleteAnnouncementInSupabase(id, existing?.fileUrl, existing?.imageUrl);
+      if (!res.success) {
+        const msg: string = res.message || 'Failed to delete announcement from Supabase.';
+        recordError(msg);
+        return false;
       }
+      clearError();
     }
 
     try {
@@ -852,11 +933,21 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const addHighlight = async (highlight: Omit<HighlightItem, 'id'>): Promise<boolean> => {
     if (isSupabaseConfigured) {
       const res = await saveHighlightInSupabase(highlight);
-      if (res.success && res.data) {
-        setDatabase((prev) => ({ ...prev, highlights: [res.data!, ...prev.highlights] }));
-        return true;
+      if (!res.success || !res.data) {
+        const msg: string = res.message || 'Failed to save highlight to Supabase.';
+        recordError(msg);
+        return false;
       }
-      return false;
+      clearError();
+      try {
+        await fetch('/api/highlights', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(res.data),
+        });
+      } catch {}
+      setDatabase((prev) => ({ ...prev, highlights: [res.data!, ...prev.highlights] }));
+      return true;
     }
 
     try {
@@ -885,14 +976,24 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const existing = database.highlights.find((h) => h.id === id);
       const merged = existing ? { ...existing, ...highlight } : (highlight as HighlightItem);
       const res = await saveHighlightInSupabase(merged, id);
-      if (res.success && res.data) {
-        setDatabase((prev) => ({
-          ...prev,
-          highlights: prev.highlights.map((h) => (h.id === id ? res.data! : h)),
-        }));
-        return true;
+      if (!res.success || !res.data) {
+        const msg: string = res.message || 'Failed to update highlight in Supabase.';
+        recordError(msg);
+        return false;
       }
-      return false;
+      clearError();
+      try {
+        await fetch(`/api/highlights/${id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(res.data),
+        });
+      } catch {}
+      setDatabase((prev) => ({
+        ...prev,
+        highlights: prev.highlights.map((h) => (h.id === id ? res.data! : h)),
+      }));
+      return true;
     }
 
     try {
@@ -920,12 +1021,14 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const deleteHighlight = async (id: string): Promise<boolean> => {
     if (isSupabaseConfigured) {
-      try {
-        const existing = database.highlights.find((h) => h.id === id);
-        await deleteHighlightInSupabase(id, existing?.imageUrl);
-      } catch (e) {
-        console.error('Supabase delete highlight error:', e);
+      const existing = database.highlights.find((h) => h.id === id);
+      const res = await deleteHighlightInSupabase(id, existing?.imageUrl);
+      if (!res.success) {
+        const msg: string = res.message || 'Failed to delete highlight from Supabase.';
+        recordError(msg);
+        return false;
       }
+      clearError();
     }
 
     try {
@@ -1955,14 +2058,14 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
 
     if (isSupabaseConfigured) {
-      try {
-        const res = await saveBannerInSupabase(newBanner);
-        if (res.success && res.data) {
-          savedBanner = res.data;
-        }
-      } catch (e) {
-        console.warn('[DataContext] Supabase banner save notice:', e);
+      const res = await saveBannerInSupabase(newBanner);
+      if (!res.success || !res.data) {
+        const msg: string = res.message || 'Failed to save banner to Supabase.';
+        recordError(msg);
+        return false;
       }
+      clearError();
+      savedBanner = res.data;
     }
 
     const finalBanner = savedBanner || newBanner;
@@ -1990,11 +2093,13 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const merged: Banner = { ...existing, ...banner };
 
     if (isSupabaseConfigured) {
-      try {
-        await saveBannerInSupabase(merged);
-      } catch (e) {
-        console.warn('[DataContext] Supabase banner update notice:', e);
+      const res = await saveBannerInSupabase(merged);
+      if (!res.success) {
+        const msg: string = res.message || 'Failed to update banner in Supabase.';
+        recordError(msg);
+        return false;
       }
+      clearError();
     }
 
     try {
@@ -2016,11 +2121,13 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const deleteBanner = async (id: string, imageUrl?: string): Promise<boolean> => {
     if (isSupabaseConfigured) {
-      try {
-        await deleteBannerInSupabase(id, imageUrl);
-      } catch (e) {
-        console.warn('[DataContext] Supabase banner delete notice:', e);
+      const res = await deleteBannerInSupabase(id, imageUrl);
+      if (!res.success) {
+        const msg: string = res.message || 'Failed to delete banner from Supabase.';
+        recordError(msg);
+        return false;
       }
+      clearError();
     }
 
     try {
@@ -2042,11 +2149,13 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const nextStatus = !item.isActive;
 
     if (isSupabaseConfigured) {
-      try {
-        await toggleBannerStatusInSupabase(id, nextStatus);
-      } catch (e) {
-        console.warn('[DataContext] Supabase banner toggle notice:', e);
+      const res = await toggleBannerStatusInSupabase(id, nextStatus);
+      if (!res.success) {
+        const msg: string = res.message || 'Failed to update banner visibility in Supabase.';
+        recordError(msg);
+        return false;
       }
+      clearError();
     }
 
     try {

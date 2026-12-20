@@ -31,7 +31,7 @@ import {
 } from 'lucide-react';
 
 interface Props {
-  showToast: (msg: string) => void;
+  showToast: (msg: string, type?: 'success' | 'error') => void;
   requestDelete: (opts: {
     title: string;
     message: string;
@@ -95,6 +95,7 @@ export const ReportsManagementTab: React.FC<Props> = ({
     addWingProgram,
     updateWingProgram,
     deleteWingProgram,
+    getLastError,
   } = useData();
 
   // Helper to compute Month and Academic Year robustly
@@ -573,10 +574,12 @@ export const ReportsManagementTab: React.FC<Props> = ({
       message: `Are you sure you want to permanently delete this program from ${prog.wingName} records? The Excel report will automatically update immediately.`,
       confirmLabel: 'Delete Program',
       onConfirm: async () => {
-        if (prog.source === 'wingProgram') {
-          await deleteWingProgram(prog.id);
-        } else {
-          await deleteProgram(prog.id);
+        const ok = prog.source === 'wingProgram'
+          ? await deleteWingProgram(prog.id)
+          : await deleteProgram(prog.id);
+        if (!ok) {
+          showToast(getLastError() || `Failed to delete program "${prog.title}".`, 'error');
+          return;
         }
         showToast(`Program "${prog.title}" deleted. Excel Report updated.`);
       },

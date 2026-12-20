@@ -55,8 +55,8 @@ export const LeadershipSection: React.FC = () => {
   const corePosters = database.coreCommitteePosters || [];
 
   const currentPoster =
-    corePosters.find((p) => p.tenure === selectedTenure) ||
-    corePosters.find((p) => p.tenure.startsWith(selectedTenure.split('-')[0]));
+    corePosters.find((p) => p?.tenure === selectedTenure) ||
+    corePosters.find((p) => typeof p?.tenure === 'string' && p.tenure.startsWith(selectedTenure.split('-')[0]));
 
   // NIICS In-Charge list
   const niicsList =

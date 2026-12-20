@@ -196,6 +196,7 @@ export async function fetchContentFromSupabase(): Promise<AppDatabase | null> {
   if (!supabase || !isSupabaseConfigured) return null;
 
   try {
+    const client = supabase;
     const [
       settingsRes,
       eventsRes,
@@ -205,32 +206,57 @@ export async function fetchContentFromSupabase(): Promise<AppDatabase | null> {
       niicsRes,
       wingsRes,
       docsRes,
+      inquiriesRes,
+      socialRes,
+      postersRes,
+      wpRes,
+      bannersRes,
     ] = await Promise.all([
-      supabase.from('site_settings').select('*').eq('id', 'central').maybeSingle(),
-      supabase.from('events').select('*').order('date', { ascending: false }),
-      supabase.from('notices').select('*').order('is_pinned', { ascending: false }),
-      supabase.from('activities').select('*').order('date', { ascending: false }),
-      supabase.from('members').select('*').order('created_at', { ascending: true }),
-      supabase.from('niics_directors').select('*').order('created_at', { ascending: true }),
-      supabase.from('wings').select('*').order('name', { ascending: true }),
-      supabase.from('documents').select('*').order('created_at', { ascending: false }),
+      client.from('site_settings').select('*').eq('id', 'central').maybeSingle(),
+      client.from('events').select('*').order('date', { ascending: false }),
+      client.from('notices').select('*').order('is_pinned', { ascending: false }),
+      client.from('activities').select('*').order('date', { ascending: false }),
+      client.from('members').select('*').order('created_at', { ascending: true }),
+      client.from('niics_directors').select('*').order('created_at', { ascending: true }),
+      client.from('wings').select('*').order('name', { ascending: true }),
+      client.from('documents').select('*').order('created_at', { ascending: false }),
+      client.from('student_inquiries').select('*').order('created_at', { ascending: false }),
+      client.from('socialmedia').select('*').order('display_order', { ascending: true }),
+      client.from('core_committee_posters').select('*').order('tenure', { ascending: false }),
+      client.from('wing_programs').select('*').order('date', { ascending: false }),
+      client.from('banners').select('*').order('display_order', { ascending: true }),
     ]);
 
-    // Check if table queries were successful
-    if (eventsRes.error || noticesRes.error || membersRes.error || wingsRes.error) {
-      console.warn('[Supabase DB] Error reading core tables, might not be fully seeded:', {
+    // Check if ALL primary reads failed (e.g., invalid API key, offline, network blocked)
+    const primaryResults = [
+      settingsRes,
+      eventsRes,
+      noticesRes,
+      membersRes,
+      wingsRes,
+      postersRes,
+      bannersRes,
+    ];
+    const allPrimaryFailed = primaryResults.every((r) => Boolean(r.error));
+    if (allPrimaryFailed) {
+      console.warn('[Supabase DB] All primary table queries failed:', {
+        settings: settingsRes.error?.message,
+        events: eventsRes.error?.message,
+        banners: bannersRes.error?.message,
+        posters: postersRes.error?.message,
+      });
+      return null;
+    }
+
+    if (eventsRes.error || noticesRes.error || membersRes.error || wingsRes.error || bannersRes.error || postersRes.error) {
+      console.warn('[Supabase DB] Partial table query warnings:', {
         events: eventsRes.error?.message,
         notices: noticesRes.error?.message,
         members: membersRes.error?.message,
         wings: wingsRes.error?.message,
+        banners: bannersRes.error?.message,
+        posters: postersRes.error?.message,
       });
-      // If tables exist but are just empty, we still return the mapped structure!
-      if (
-        eventsRes.error?.message.includes('relation') ||
-        eventsRes.error?.message.includes('schema cache')
-      ) {
-        return null;
-      }
     }
 
     const settings = settingsRes.data;
@@ -357,7 +383,9 @@ export async function fetchContentFromSupabase(): Promise<AppDatabase | null> {
       };
     });
 
-    const latestResolutions: CAUResolution[] = (docsRes.data || [])
+    const allDocs = Array.isArray(docsRes.data) ? docsRes.data : [];
+
+    const latestResolutions: CAUResolution[] = allDocs
       .filter((d: any) => d.category === 'CAU Resolution' || d.category === 'Resolution')
       .map((d: any) => ({
         id: d.id,
@@ -367,49 +395,93 @@ export async function fetchContentFromSupabase(): Promise<AppDatabase | null> {
         status: d.status || 'Adopted',
       }));
 
-    // If the database tables are completely empty, perform initial seed
-    if (leaders.length === 0 && programs.length === 0 && wings.length === 0) {
-      console.log('[Supabase DB] Empty tables detected, initial seed will be available via resetToDefaultSeed');
+    // Reuse single documents fetch for Pillars (respect legitimate empty array when docsRes succeeded)
+    const pillars: PillarItem[] = !docsRes.error
+      ? allDocs
+          .filter((d: any) => d.category === 'Pillar')
+          .sort((a: any, b: any) => String(a.created_at || '').localeCompare(String(b.created_at || '')))
+          .map((d: any) => {
+            try {
+              const parsed = JSON.parse(d.file_url) as PillarItem;
+              return {
+                ...parsed,
+                id: parsed.id || d.id.replace(/^pillar_/, ''),
+                name: parsed.name || d.title,
+                englishTitle: parsed.englishTitle || d.file_number || '',
+                desc: parsed.desc || d.date || '',
+                arabicMotto: parsed.arabicMotto || d.status || '',
+              };
+            } catch {
+              return {
+                id: d.id.replace(/^pillar_/, ''),
+                name: d.title,
+                englishTitle: d.file_number || '',
+                desc: d.date || '',
+                arabicMotto: d.status || '',
+                colorName: 'emerald',
+              };
+            }
+          })
+      : (initialDatabase.pillars || []);
+
+    // Reuse single documents fetch for Telemetry
+    let telemetry: TelemetrySettings = initialDatabase.telemetry || defaultTelemetrySettings;
+    const telemetryRow = allDocs.find((d: any) => d.category === 'Telemetry' && d.id === 'telemetry_settings');
+    if (telemetryRow?.file_url) {
+      try {
+        telemetry = JSON.parse(telemetryRow.file_url) as TelemetrySettings;
+      } catch {}
     }
 
-    const inquiries = await fetchInquiriesFromSupabase();
-    const cloudPillars = await fetchPillarsFromSupabase();
-    const pillars = cloudPillars.length > 0 ? cloudPillars : (initialDatabase.pillars || []);
-    const cloudTelemetry = await fetchTelemetryFromSupabase();
-    const telemetry = cloudTelemetry || initialDatabase.telemetry || defaultTelemetrySettings;
-    const cloudSocialLinks = await fetchSocialLinksFromSupabase();
-    const socialLinks = cloudSocialLinks.length > 0 ? cloudSocialLinks : (initialDatabase.socialLinks || []);
+    const inquiries: StudentInquiry[] = (!inquiriesRes.error && Array.isArray(inquiriesRes.data))
+      ? inquiriesRes.data.map((d: any) => ({
+          id: d.id,
+          name: d.name,
+          email: d.email,
+          category: d.category,
+          message: d.message,
+          status: (d.status as StudentInquiry['status']) || 'Pending',
+          createdAt: d.created_at ? new Date(d.created_at).toISOString().replace('T', ' ').substring(0, 16) : '',
+        }))
+      : [];
 
-    let coreCommitteePosters: CoreCommitteePoster[] = initialDatabase.coreCommitteePosters || [];
-    try {
-      const { data: postersData, error: postersError } = await supabase
-        .from('core_committee_posters')
+    // Social links: try legacy alias 'social_media' only if 'socialmedia' errored; respect legitimate empty []
+    let finalSocialData = socialRes.data;
+    let finalSocialError = socialRes.error;
+    if (finalSocialError) {
+      const socialFallback = await client
+        .from('social_media')
         .select('*')
-        .order('tenure', { ascending: false });
+        .order('display_order', { ascending: true });
+      finalSocialData = socialFallback.data;
+      finalSocialError = socialFallback.error;
+    }
+    const socialLinks: SocialLink[] = !finalSocialError && Array.isArray(finalSocialData)
+      ? finalSocialData.map((item: any) => ({
+          id: item.id,
+          platform: item.platform,
+          url: item.url,
+          icon: (item.icon || 'globe').toLowerCase(),
+          isActive: item.is_active !== false,
+          displayOrder: item.display_order ?? 0,
+        }))
+      : (initialDatabase.socialLinks || []);
 
-      if (!postersError && Array.isArray(postersData)) {
-        coreCommitteePosters = postersData.map((p: any) => ({
+    // Core Committee Posters: respect legitimate empty array when table query succeeds
+    const coreCommitteePosters: CoreCommitteePoster[] = !postersRes.error && Array.isArray(postersRes.data)
+      ? postersRes.data.map((p: any) => ({
           id: p.id,
           tenure: p.tenure,
           posterUrl: p.poster_url || p.posterUrl,
           title: p.title || `Core Committee ${p.tenure}`,
           description: p.description || '',
           uploadedAt: p.created_at || p.uploadedAt || '',
-        }));
-      }
-    } catch (e) {
-      console.warn('[Supabase DB] core_committee_posters table not queried:', e);
-    }
+        }))
+      : (initialDatabase.coreCommitteePosters || []);
 
-    let wingPrograms: WingProgram[] = initialDatabase.wingPrograms || [];
-    try {
-      const { data: wpData, error: wpError } = await supabase
-        .from('wing_programs')
-        .select('*')
-        .order('date', { ascending: false });
-
-      if (!wpError && wpData && wpData.length > 0) {
-        wingPrograms = wpData.map((wp: any) => ({
+    // Wing Programs: respect legitimate empty array when table query succeeds
+    const wingPrograms: WingProgram[] = !wpRes.error && Array.isArray(wpRes.data)
+      ? wpRes.data.map((wp: any) => ({
           id: wp.id,
           wingId: wp.wing_id || wp.wingId,
           wingName: wp.wing_name || wp.wingName || '',
@@ -422,21 +494,12 @@ export async function fetchContentFromSupabase(): Promise<AppDatabase | null> {
           venue: wp.venue || '',
           status: wp.status || 'Completed',
           createdAt: wp.created_at || wp.createdAt || '',
-        }));
-      }
-    } catch (e) {
-      console.warn('[Supabase DB] wing_programs table not queried:', e);
-    }
+        }))
+      : (initialDatabase.wingPrograms || []);
 
-    let banners: Banner[] = initialDatabase.banners || [];
-    try {
-      const { data: bannersData, error: bannersError } = await supabase
-        .from('banners')
-        .select('*')
-        .order('display_order', { ascending: true });
-
-      if (!bannersError && bannersData && bannersData.length > 0) {
-        banners = bannersData.map((b: any) => ({
+    // Banners: respect legitimate empty array when table query succeeds (do NOT resurrect defaults!)
+    const banners: Banner[] = !bannersRes.error && Array.isArray(bannersRes.data)
+      ? bannersRes.data.map((b: any) => ({
           id: b.id,
           title: b.title || '',
           imageUrl: b.image_url || b.imageUrl,
@@ -450,11 +513,8 @@ export async function fetchContentFromSupabase(): Promise<AppDatabase | null> {
           createdAt: b.created_at || b.createdAt || new Date().toISOString(),
           fileSizeKb: b.file_size_kb,
           fileSizeKb2: b.file_size_kb_2 || b.file_size_kb2 || undefined,
-        }));
-      }
-    } catch (e) {
-      console.warn('[Supabase DB] banners table query error:', e);
-    }
+        }))
+      : (initialDatabase.banners || []);
 
     return {
       homepage,

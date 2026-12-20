@@ -179,6 +179,14 @@ app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', service: 'ANJUMAN-E-HUDA Backend', timestamp: new Date().toISOString() });
 });
 
+// 1b. Public runtime configuration (URL and public anon key only; never expose private/service_role keys)
+app.get('/api/public-config', (_req, res) => {
+  const supabaseUrl = (process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '').trim();
+  const supabaseAnonKey = (process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY || '').trim();
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ supabaseUrl, supabaseAnonKey });
+});
+
 // 2. Secret Admin Authentication
 // Required credentials -> Username: anjuman, Password: anjuman2026
 app.post('/api/auth/login', (req, res) => {
@@ -251,6 +259,7 @@ app.post('/api/upload', upload.single('file'), async (req, res) => {
 // 4. Get all Content
 app.get('/api/content', (_req, res) => {
   const data = readDb();
+  res.setHeader('Cache-Control', 'no-store');
   res.json(data);
 });
 

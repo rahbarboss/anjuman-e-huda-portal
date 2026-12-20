@@ -3173,7 +3173,11 @@ export const AdminDashboard: React.FC = () => {
                                   message: `Are you sure you want to delete the Core Committee poster for academic tenure "${poster.tenure}"?`,
                                   confirmLabel: 'Delete Poster',
                                   onConfirm: async () => {
-                                    await deleteCoreCommitteePoster(poster.id, poster.posterUrl);
+                                    const ok = await deleteCoreCommitteePoster(poster.id, poster.posterUrl);
+                                    if (!ok) {
+                                      showToast(getLastError() || `Failed to delete Core Committee poster for ${poster.tenure}.`, 'error');
+                                      return;
+                                    }
                                     showToast(`Core Committee poster for ${poster.tenure} deleted.`);
                                   },
                                 });
@@ -3934,7 +3938,11 @@ export const AdminDashboard: React.FC = () => {
                               message: `Are you sure you want to permanently delete "${prog.title}"?`,
                               confirmLabel: 'Delete Program',
                               onConfirm: async () => {
-                                await deleteProgram(prog.id);
+                                const ok = await deleteProgram(prog.id);
+                                if (!ok) {
+                                  showToast(getLastError() || `Failed to delete program "${prog.title}".`, 'error');
+                                  return;
+                                }
                                 showToast(`Program "${prog.title}" deleted.`);
                               },
                             });

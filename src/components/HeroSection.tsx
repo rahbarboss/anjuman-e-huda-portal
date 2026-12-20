@@ -90,7 +90,7 @@ export const HeroSection: React.FC = () => {
     setCurrentIndex((prev) => (prev + 1) % sortedBanners.length);
   };
 
-  const currentBanner = sortedBanners[currentIndex] || sortedBanners[0] || defaultBanners[0];
+  const currentBanner = sortedBanners[currentIndex] || sortedBanners[0] || null;
 
   const handleNavigate = (pageOrSelector: string) => {
     const clean = pageOrSelector.replace('#', '') as any;
@@ -109,6 +109,30 @@ export const HeroSection: React.FC = () => {
         <div className="relative w-full rounded-2xl sm:rounded-3xl overflow-hidden shadow-xl border border-stone-200/90 bg-stone-950 select-none transition-all">
           {/* Banner Media Frame */}
           <div className="relative w-full min-h-[340px] sm:min-h-[460px] md:min-h-[520px] lg:min-h-[580px] max-h-[640px] flex items-center justify-center overflow-hidden bg-stone-950">
+            {!currentBanner ? (
+              <div className="flex flex-col items-center justify-center text-center px-6 py-16 space-y-3">
+                <Layers className="w-10 h-10 text-emerald-500/70" />
+                <h2 className="text-xl sm:text-2xl font-bold font-heading text-white tracking-tight">
+                  {database.homepage?.heroTitle || 'ANJUMAN-E-HUDA'}
+                </h2>
+                <p className="text-xs sm:text-sm text-stone-400 max-w-md">
+                  {isAdminLoggedIn
+                    ? 'No active banners published. Upload a banner from the Admin Panel to showcase it here.'
+                    : 'Welcome to the official portal of ANJUMAN-E-HUDA.'}
+                </p>
+                {isAdminLoggedIn && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveView('admin')}
+                    className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer transition-colors"
+                  >
+                    <PlusCircle className="w-4 h-4" />
+                    <span>Manage Banners</span>
+                  </button>
+                )}
+              </div>
+            ) : (
+            <>
             <AnimatePresence mode="wait">
               <motion.div
                 key={`${currentBanner.id}-${currentIndex}`}
@@ -292,6 +316,8 @@ export const HeroSection: React.FC = () => {
                   })}
                 </div>
               )}
+            </>
+            )}
             </div>
 
             {/* 3-Second Auto Progress Bar */}

@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useRef, useEffect } from 'react';
-import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import { supabase, isSupabaseConfigured, onSupabaseConfigured } from '../lib/supabase';
 
 interface AdminUser {
   username: string;
@@ -26,13 +26,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // If Supabase is configured, login status must be verified by Supabase session rather than blind localStorage
   const [isAdminLoggedIn, setIsAdminLoggedIn] = useState<boolean>(() => {
     if (isSupabaseConfigured) return false;
-    return localStorage.getItem('anjuman_admin_logged') === 'true';
+    try {
+      return localStorage.getItem('anjuman_admin_logged') === 'true';
+    } catch {
+      return false;
+    }
   });
   const [hasSupabaseSession, setHasSupabaseSession] = useState<boolean>(false);
   const [adminUser, setAdminUser] = useState<AdminUser | null>(() => {
     if (isSupabaseConfigured) return null;
-    const saved = localStorage.getItem('anjuman_admin_user');
-    return saved ? JSON.parse(saved) : null;
+    try {
+      const saved = localStorage.getItem('anjuman_admin_user');
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
   });
   const [isLoginModalOpen, setIsLoginModalOpen] = useState<boolean>(false);
   const [activeView, setActiveView] = useState<'site' | 'admin'>('site');
@@ -99,9 +107,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, []);
 
-  // Restore and synchronize Supabase Auth session across browser refreshes
+  // Restore and synchronize Supabase Auth session across browser refreshes (and runtime config activation)
   useEffect(() => {
-    if (isSupabaseConfigured && supabase) {
+    let subscription: { unsubscribe: () => void } | null = null;
+
+    const attachSupabaseAuth = () => {
+      if (!isSupabaseConfigured || !supabase || subscription) return;
+
       supabase.auth.getSession().then(async ({ data, error }) => {
         if (!error && data?.session?.user) {
           const verification = await verifyAdminProfile(data.session.user.id);
@@ -113,25 +125,33 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               role: 'Central Union Administrator',
             };
             setAdminUser(user);
-            localStorage.setItem('anjuman_admin_logged', 'true');
-            localStorage.setItem('anjuman_admin_user', JSON.stringify(user));
-            localStorage.setItem('anjuman_supabase_session', 'true');
+            try {
+              localStorage.setItem('anjuman_admin_logged', 'true');
+              localStorage.setItem('anjuman_admin_user', JSON.stringify(user));
+              localStorage.setItem('anjuman_supabase_session', 'true');
+            } catch {}
           } else {
             setIsAdminLoggedIn(false);
             setHasSupabaseSession(false);
             setAdminUser(null);
-            localStorage.removeItem('anjuman_admin_logged');
-            localStorage.removeItem('anjuman_admin_user');
-            localStorage.removeItem('anjuman_supabase_session');
+            try {
+              localStorage.removeItem('anjuman_admin_logged');
+              localStorage.removeItem('anjuman_admin_user');
+              localStorage.removeItem('anjuman_supabase_session');
+            } catch {}
           }
         } else {
           setIsAdminLoggedIn(false);
           setHasSupabaseSession(false);
           setAdminUser(null);
-          localStorage.removeItem('anjuman_admin_logged');
-          localStorage.removeItem('anjuman_admin_user');
-          localStorage.removeItem('anjuman_supabase_session');
+          try {
+            localStorage.removeItem('anjuman_admin_logged');
+            localStorage.removeItem('anjuman_admin_user');
+            localStorage.removeItem('anjuman_supabase_session');
+          } catch {}
         }
+      }).catch((err) => {
+        console.warn('[AuthContext] Session check notice:', err);
       });
 
       const { data: authListener } = supabase.auth.onAuthStateChange(async (_event, session) => {
@@ -166,10 +186,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       });
 
-      return () => {
-        authListener?.subscription?.unsubscribe();
-      };
-    }
+      subscription = authListener?.subscription || null;
+    };
+
+    attachSupabaseAuth();
+    const unsubscribeConfigured = onSupabaseConfigured(attachSupabaseAuth);
+
+    return () => {
+      unsubscribeConfigured();
+      subscription?.unsubscribe();
+    };
   }, []);
 
   const login = async (username: string, password: string): Promise<{ success: boolean; message?: string }> => {

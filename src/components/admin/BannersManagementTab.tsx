@@ -31,7 +31,7 @@ import {
 } from 'lucide-react';
 
 interface Props {
-  showToast: (msg: string) => void;
+  showToast: (msg: string, type?: 'success' | 'error') => void;
   requestDelete: (opts: {
     title: string;
     message: string;
@@ -48,9 +48,10 @@ export const BannersManagementTab: React.FC<Props> = ({ showToast, requestDelete
     deleteBanner,
     toggleBannerActive,
     uploadMedia,
+    getLastError,
   } = useData();
 
-  const banners = database.banners && database.banners.length > 0 ? database.banners : defaultBanners;
+  const banners = database.banners !== undefined ? database.banners : defaultBanners;
 
   // Filter & Sorted Banners (Landscape first, then Portrait)
   const [filter, setFilter] = useState<'all' | 'landscape' | 'portrait'>('all');
@@ -370,10 +371,14 @@ export const BannersManagementTab: React.FC<Props> = ({ showToast, requestDelete
       };
 
       if (editingBanner?.id) {
-        await updateBanner(editingBanner.id, payload);
+        const ok = await updateBanner(editingBanner.id, payload);
+        if (!ok) {
+          showToast(getLastError() || 'Failed to update banner in Supabase.', 'error');
+          return;
+        }
         showToast('Banner updated successfully.');
       } else {
-        await addBanner({
+        const ok = await addBanner({
           title: payload.title || '',
           imageUrl: payload.imageUrl!,
           imageUrl2: payload.imageUrl2,
@@ -386,6 +391,10 @@ export const BannersManagementTab: React.FC<Props> = ({ showToast, requestDelete
           fileSizeKb: payload.fileSizeKb,
           fileSizeKb2: payload.fileSizeKb2,
         });
+        if (!ok) {
+          showToast(getLastError() || 'Failed to save banner to Supabase.', 'error');
+          return;
+        }
         showToast('New banner added and published to front page.');
       }
       setIsModalOpen(false);
@@ -766,7 +775,12 @@ export const BannersManagementTab: React.FC<Props> = ({ showToast, requestDelete
                   <div className="absolute top-2.5 right-2.5 z-20">
                     <button
                       type="button"
-                      onClick={() => toggleBannerActive(banner.id)}
+                      onClick={async () => {
+                        const ok = await toggleBannerActive(banner.id);
+                        if (!ok) {
+                          showToast(getLastError() || 'Failed to update banner visibility.', 'error');
+                        }
+                      }}
                       className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border flex items-center gap-1 cursor-pointer transition-colors ${
                         banner.isActive !== false
                           ? 'bg-emerald-950/90 text-emerald-400 border-emerald-700/80'
@@ -821,7 +835,11 @@ export const BannersManagementTab: React.FC<Props> = ({ showToast, requestDelete
                         type="button"
                         onClick={async () => {
                           const newOrder = Math.max(1, (banner.displayOrder ?? 1) - 1);
-                          await updateBanner(banner.id, { displayOrder: newOrder });
+                          const ok = await updateBanner(banner.id, { displayOrder: newOrder });
+                          if (!ok) {
+                            showToast(getLastError() || 'Failed to reorder banner.', 'error');
+                            return;
+                          }
                           showToast('Order moved up.');
                         }}
                         className="p-1.5 rounded-lg bg-stone-800 hover:bg-stone-700 text-stone-300 cursor-pointer transition-colors"
@@ -834,7 +852,11 @@ export const BannersManagementTab: React.FC<Props> = ({ showToast, requestDelete
                         type="button"
                         onClick={async () => {
                           const newOrder = (banner.displayOrder ?? 1) + 1;
-                          await updateBanner(banner.id, { displayOrder: newOrder });
+                          const ok = await updateBanner(banner.id, { displayOrder: newOrder });
+                          if (!ok) {
+                            showToast(getLastError() || 'Failed to reorder banner.', 'error');
+                            return;
+                          }
                           showToast('Order moved down.');
                         }}
                         className="p-1.5 rounded-lg bg-stone-800 hover:bg-stone-700 text-stone-300 cursor-pointer transition-colors"
@@ -864,7 +886,11 @@ export const BannersManagementTab: React.FC<Props> = ({ showToast, requestDelete
                             message: `Are you sure you want to delete "${banner.title || 'this banner'}"? It will be permanently removed from the front-page rotator.`,
                             confirmLabel: 'Delete Banner',
                             onConfirm: async () => {
-                              await deleteBanner(banner.id, banner.imageUrl);
+                              const ok = await deleteBanner(banner.id, banner.imageUrl);
+                              if (!ok) {
+                                showToast(getLastError() || 'Failed to delete banner from Supabase.', 'error');
+                                return;
+                              }
                               showToast('Banner deleted successfully.');
                             },
                           });

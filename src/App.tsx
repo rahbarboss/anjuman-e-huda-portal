@@ -7,6 +7,7 @@ import { Footer } from './components/Footer';
 import { SecretAdminLoginModal } from './components/SecretAdminLoginModal';
 import { NotificationCenterModal } from './components/NotificationCenterModal';
 import { AdminDashboard } from './components/admin/AdminDashboard';
+import { ErrorBoundary } from './components/ErrorBoundary';
 
 // Page Components
 import { HomePage } from './pages/HomePage';
@@ -83,12 +84,14 @@ const MainPortalContent: React.FC = () => {
 
 export default function App() {
   return (
-    <DataProvider>
-      <NavigationProvider>
-        <AuthProvider>
-          <MainPortalContent />
-        </AuthProvider>
-      </NavigationProvider>
-    </DataProvider>
+    <ErrorBoundary>
+      <DataProvider>
+        <NavigationProvider>
+          <AuthProvider>
+            <MainPortalContent />
+          </AuthProvider>
+        </NavigationProvider>
+      </DataProvider>
+    </ErrorBoundary>
   );
 }
