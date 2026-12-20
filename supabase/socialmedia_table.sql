@@ -17,10 +17,14 @@ CREATE TABLE IF NOT EXISTS public.socialmedia (
 -- 2. Enable Row Level Security (RLS) & allow read for all, write for authenticated/anon
 ALTER TABLE public.socialmedia ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY "Allow public read access on socialmedia" 
+DROP POLICY IF EXISTS "Allow public read on socialmedia" ON public.socialmedia;
+DROP POLICY IF EXISTS "Allow public read access on socialmedia" ON public.socialmedia;
+CREATE POLICY "Allow public read access on socialmedia"
 ON public.socialmedia FOR SELECT USING (true);
 
-CREATE POLICY "Allow all modify access on socialmedia" 
+DROP POLICY IF EXISTS "Allow all modify on socialmedia" ON public.socialmedia;
+DROP POLICY IF EXISTS "Allow all modify access on socialmedia" ON public.socialmedia;
+CREATE POLICY "Allow all modify access on socialmedia"
 ON public.socialmedia FOR ALL USING (true) WITH CHECK (true);
 
 -- 3. Create alias view social_media for flexibility

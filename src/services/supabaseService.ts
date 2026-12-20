@@ -763,31 +763,15 @@ CREATE TABLE IF NOT EXISTS public.core_committee_posters (
 -- 2. Enable Row Level Security (RLS)
 ALTER TABLE public.core_committee_posters ENABLE ROW LEVEL SECURITY;
 
--- 3. Create Public Read Policy
-DO $$
-BEGIN
-    IF NOT EXISTS (
-        SELECT 1 FROM pg_policies 
-        WHERE tablename = 'core_committee_posters' 
-        AND policyname = 'Public Read Access for Core Committee Posters'
-    ) THEN
-        CREATE POLICY "Public Read Access for Core Committee Posters" 
-        ON public.core_committee_posters FOR SELECT USING (true);
-    END IF;
-END $$;
+-- 3. Create Public Read Policy (safe to re-run)
+DROP POLICY IF EXISTS "Public Read Access for Core Committee Posters" ON public.core_committee_posters;
+CREATE POLICY "Public Read Access for Core Committee Posters"
+ON public.core_committee_posters FOR SELECT USING (true);
 
--- 4. Create Full Access Policy for Admin Operations
-DO $$
-BEGIN
-    IF NOT EXISTS (
-        SELECT 1 FROM pg_policies 
-        WHERE tablename = 'core_committee_posters' 
-        AND policyname = 'Allow All Operations on Core Committee Posters'
-    ) THEN
-        CREATE POLICY "Allow All Operations on Core Committee Posters" 
-        ON public.core_committee_posters FOR ALL USING (true) WITH CHECK (true);
-    END IF;
-END $$;
+-- 4. Create Full Access Policy for Admin Operations (safe to re-run)
+DROP POLICY IF EXISTS "Allow All Operations on Core Committee Posters" ON public.core_committee_posters;
+CREATE POLICY "Allow All Operations on Core Committee Posters"
+ON public.core_committee_posters FOR ALL USING (true) WITH CHECK (true);
 
 -- 5. Add order_index column to members table for duty & post ranking
 ALTER TABLE public.members ADD COLUMN IF NOT EXISTS order_index INTEGER DEFAULT 999;
@@ -1270,29 +1254,13 @@ CREATE INDEX IF NOT EXISTS idx_wing_programs_date ON public.wing_programs (date 
 -- Enable Row Level Security (RLS)
 ALTER TABLE public.wing_programs ENABLE ROW LEVEL SECURITY;
 
-DO $$
-BEGIN
-    IF NOT EXISTS (
-        SELECT 1 FROM pg_policies 
-        WHERE tablename = 'wing_programs' 
-        AND policyname = 'Public Read Access for Wing Programs'
-    ) THEN
-        CREATE POLICY "Public Read Access for Wing Programs" 
-        ON public.wing_programs FOR SELECT USING (true);
-    END IF;
-END $$;
+DROP POLICY IF EXISTS "Public Read Access for Wing Programs" ON public.wing_programs;
+CREATE POLICY "Public Read Access for Wing Programs"
+ON public.wing_programs FOR SELECT USING (true);
 
-DO $$
-BEGIN
-    IF NOT EXISTS (
-        SELECT 1 FROM pg_policies 
-        WHERE tablename = 'wing_programs' 
-        AND policyname = 'Allow All Operations on Wing Programs'
-    ) THEN
-        CREATE POLICY "Allow All Operations on Wing Programs" 
-        ON public.wing_programs FOR ALL USING (true) WITH CHECK (true);
-    END IF;
-END $$;
+DROP POLICY IF EXISTS "Allow All Operations on Wing Programs" ON public.wing_programs;
+CREATE POLICY "Allow All Operations on Wing Programs"
+ON public.wing_programs FOR ALL USING (true) WITH CHECK (true);
 `;
 
 export async function saveWingProgramInSupabase(
@@ -1931,31 +1899,15 @@ ALTER TABLE public.banners ADD COLUMN IF NOT EXISTS file_size_kb_2 NUMERIC;
 -- 3. Enable Row Level Security (RLS)
 ALTER TABLE public.banners ENABLE ROW LEVEL SECURITY;
 
--- 4. Create Public Read Policy (Anyone can view published banners)
-DO $$
-BEGIN
-    IF NOT EXISTS (
-        SELECT 1 FROM pg_policies 
-        WHERE tablename = 'banners' 
-        AND policyname = 'Public Read Access for Banners'
-    ) THEN
-        CREATE POLICY "Public Read Access for Banners" 
-        ON public.banners FOR SELECT USING (true);
-    END IF;
-END $$;
+-- 4. Create Public Read Policy (safe to re-run)
+DROP POLICY IF EXISTS "Public Read Access for Banners" ON public.banners;
+CREATE POLICY "Public Read Access for Banners"
+ON public.banners FOR SELECT USING (true);
 
--- 5. Create Full Access Policy for Admin Operations (Insert, Update, Delete)
-DO $$
-BEGIN
-    IF NOT EXISTS (
-        SELECT 1 FROM pg_policies 
-        WHERE tablename = 'banners' 
-        AND policyname = 'Allow All Operations on Banners'
-    ) THEN
-        CREATE POLICY "Allow All Operations on Banners" 
-        ON public.banners FOR ALL USING (true) WITH CHECK (true);
-    END IF;
-END $$;
+-- 5. Create Full Access Policy for Admin Operations (safe to re-run)
+DROP POLICY IF EXISTS "Allow All Operations on Banners" ON public.banners;
+CREATE POLICY "Allow All Operations on Banners"
+ON public.banners FOR ALL USING (true) WITH CHECK (true);
 `;
 
 export async function fetchBannersFromSupabase(): Promise<Banner[]> {
