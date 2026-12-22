@@ -30,6 +30,7 @@ import {
 import { MediaUploadZone } from './MediaUploadZone';
 import { BannersManagementTab } from './BannersManagementTab';
 import { ReportsManagementTab } from './ReportsManagementTab';
+import { BulkProgramsUploadModal, BulkProgramsUploadPanel } from './BulkProgramsUploadModal';
 import {
   FileSpreadsheet,
   LayoutDashboard,
@@ -129,6 +130,7 @@ export const AdminDashboard: React.FC = () => {
     updateWing,
     deleteWing,
     addWingProgram,
+    addWingProgramsBulk,
     updateWingProgram,
     deleteWingProgram,
     addAnnouncement,
@@ -884,9 +886,20 @@ export const AdminDashboard: React.FC = () => {
   const [adminWingYearFilter, setAdminWingYearFilter] = useState<string>('All');
   const [adminWingMonthFilter, setAdminWingMonthFilter] = useState<string>('All');
   const [adminWingSearch, setAdminWingSearch] = useState<string>('');
+  const [wingModalMode, setWingModalMode] = useState<'full' | 'quick' | 'excel'>('full');
+  const [isBulkProgramsModalOpen, setIsBulkProgramsModalOpen] = useState(false);
+  const [bulkProgramsDefaultWingId, setBulkProgramsDefaultWingId] = useState<string>('core-committee');
+  const [bulkProgramsInitialMode, setBulkProgramsInitialMode] = useState<'excel' | 'quick'>('excel');
+
+  const handleOpenBulkPrograms = (wingId = 'core-committee', initialMode: 'excel' | 'quick' = 'excel') => {
+    setBulkProgramsDefaultWingId(wingId);
+    setBulkProgramsInitialMode(initialMode);
+    setIsBulkProgramsModalOpen(true);
+  };
 
   const handleOpenAddWingProgram = (preselectedWingId?: string) => {
     setEditingWingProgram(null);
+    setWingModalMode('full');
     const defaultWing =
       database.wings.find((w) => w.id === preselectedWingId) ||
       database.wings[0] || { id: 'wing_1790240873124', name: 'IIC WING', currentTenure: '2026-27' };
@@ -910,6 +923,7 @@ export const AdminDashboard: React.FC = () => {
 
   const handleOpenEditWingProgram = (prog: WingProgram) => {
     setEditingWingProgram(prog);
+    setWingModalMode('full');
     setWingProgramForm({
       id: prog.id,
       wingId: prog.wingId,
@@ -928,6 +942,7 @@ export const AdminDashboard: React.FC = () => {
 
   const handleOpenAddCoreCommitteeProgram = () => {
     setEditingWingProgram(null);
+    setWingModalMode('full');
     setWingProgramForm({
       id: '',
       wingId: 'core-committee',
@@ -976,10 +991,18 @@ export const AdminDashboard: React.FC = () => {
     };
 
     if (editingWingProgram) {
-      await updateWingProgram(editingWingProgram.id, payload);
+      const ok = await updateWingProgram(editingWingProgram.id, payload);
+      if (!ok) {
+        showToast(getLastError() || `Failed to update "${payload.title}".`, 'error');
+        return;
+      }
       showToast(`Wing program "${payload.title}" updated.`);
     } else {
-      await addWingProgram(payload);
+      const ok = await addWingProgram(payload);
+      if (!ok) {
+        showToast(getLastError() || `Failed to save "${payload.title}" to Supabase.`, 'error');
+        return;
+      }
       showToast(`Program "${payload.title}" recorded for ${finalWingName}.`);
     }
     setIsWingProgramModalOpen(false);
@@ -3254,6 +3277,14 @@ export const AdminDashboard: React.FC = () => {
                       <Plus className="w-4 h-4" />
                       <span>Record Wing Program</span>
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenBulkPrograms('core-committee', 'excel')}
+                      className="px-4 py-2 bg-emerald-950/90 hover:bg-emerald-900 text-emerald-300 border border-emerald-500/50 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow"
+                    >
+                      <FileSpreadsheet className="w-4 h-4 text-emerald-400" />
+                      <span>Excel Bulk Upload</span>
+                    </button>
                     {wingSubTab === 'wings' && (
                       <button
                         type="button"
@@ -3437,6 +3468,15 @@ export const AdminDashboard: React.FC = () => {
                               >
                                 <Crown className="w-4 h-4 text-stone-950" />
                                 <span>+ Upload Core Committee Program</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => handleOpenBulkPrograms('core-committee', 'excel')}
+                                className="px-3.5 py-2 rounded-xl bg-emerald-950/70 hover:bg-emerald-900 text-emerald-300 text-xs font-bold border border-emerald-500/40 flex items-center gap-1.5 cursor-pointer transition-colors"
+                              >
+                                <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />
+                                <span>Excel Bulk Upload</span>
                               </button>
 
                               <button
@@ -6275,14 +6315,22 @@ export const AdminDashboard: React.FC = () => {
       {/* ================= MODAL: ADD / EDIT WING PROGRAM (CLASS & TARGET AUDIENCE ARCHIVE) ================= */}
       {isWingProgramModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="bg-stone-900 border border-stone-700 rounded-2xl p-6 w-full max-w-xl shadow-2xl text-stone-100 max-h-[92vh] overflow-y-auto space-y-4">
+          <div
+            className={`bg-stone-900 border border-stone-700 rounded-2xl p-6 w-full shadow-2xl text-stone-100 max-h-[92vh] overflow-y-auto space-y-4 transition-all ${
+              !editingWingProgram && wingModalMode !== 'full' ? 'max-w-5xl' : 'max-w-xl'
+            }`}
+          >
             <div className="flex items-center justify-between pb-3 border-b border-stone-800">
               <div className="flex items-center gap-2.5">
                 <div className="w-10 h-10 rounded-xl bg-amber-950 border border-amber-500/40 flex items-center justify-center text-amber-400 shrink-0">
-                  <Calendar className="w-5 h-5" />
+                  {!editingWingProgram && wingModalMode === 'excel' ? (
+                    <FileSpreadsheet className="w-5 h-5 text-emerald-400" />
+                  ) : (
+                    <Calendar className="w-5 h-5" />
+                  )}
                 </div>
                 <div>
-                  <h3 className="text-base font-bold text-white flex items-center gap-2">
+                  <h3 className="text-base font-bold text-white flex items-center gap-2 flex-wrap">
                     <span>
                       {wingProgramForm.wingId === 'core-committee'
                         ? editingWingProgram
@@ -6299,7 +6347,11 @@ export const AdminDashboard: React.FC = () => {
                     )}
                   </h3>
                   <p className="text-xs text-stone-400">
-                    {wingProgramForm.wingId === 'core-committee'
+                    {!editingWingProgram && wingModalMode === 'excel'
+                      ? 'Download Excel format, upload multiple Core Committee & Wing programs, preview & edit before submit'
+                      : !editingWingProgram && wingModalMode === 'quick'
+                      ? 'Quickly enter ONLY Program Name, Date & Category for multiple rows at once'
+                      : wingProgramForm.wingId === 'core-committee'
                       ? 'Upload program directly to the highlighted Core Committee column on the portal'
                       : 'Archive program name, target class/audience, and date for future committee records'}
                   </p>
@@ -6314,6 +6366,56 @@ export const AdminDashboard: React.FC = () => {
               </button>
             </div>
 
+            {/* Mode Switcher when Adding New Program */}
+            {!editingWingProgram && (
+              <div className="flex flex-wrap items-center gap-1.5 bg-stone-950 p-1 rounded-xl border border-stone-800">
+                <button
+                  type="button"
+                  onClick={() => setWingModalMode('full')}
+                  className={`flex-1 min-w-[110px] px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+                    wingModalMode === 'full'
+                      ? 'bg-stone-800 text-white border border-stone-600'
+                      : 'text-stone-400 hover:text-stone-200'
+                  }`}
+                >
+                  Single Form
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWingModalMode('quick')}
+                  className={`flex-1 min-w-[150px] px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+                    wingModalMode === 'quick'
+                      ? 'bg-amber-400 text-stone-950 shadow'
+                      : 'text-stone-400 hover:text-stone-200'
+                  }`}
+                >
+                  Quick (Name, Date & Category)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWingModalMode('excel')}
+                  className={`flex-1 min-w-[140px] px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-colors flex items-center justify-center gap-1.5 ${
+                    wingModalMode === 'excel'
+                      ? 'bg-emerald-600 text-white shadow'
+                      : 'text-stone-400 hover:text-stone-200'
+                  }`}
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  <span>Excel Upload (.xlsx)</span>
+                </button>
+              </div>
+            )}
+
+            {!editingWingProgram && wingModalMode !== 'full' ? (
+              <BulkProgramsUploadPanel
+                wings={database.wings}
+                defaultWingId={wingProgramForm.wingId || 'core-committee'}
+                initialMode={wingModalMode === 'quick' ? 'quick' : 'excel'}
+                onBulkSave={addWingProgramsBulk}
+                onSuccessClose={() => setIsWingProgramModalOpen(false)}
+                showToast={showToast}
+              />
+            ) : (
             <form onSubmit={handleSaveWingProgram} className="space-y-4">
               {/* Specialized Wing Selection */}
               <div>
@@ -6557,9 +6659,22 @@ export const AdminDashboard: React.FC = () => {
                 </button>
               </div>
             </form>
+            )}
           </div>
         </div>
       )}
+
+      {/* ================= MODAL: EXCEL BULK UPLOAD & QUICK ENTRY ================= */}
+      <BulkProgramsUploadModal
+        isOpen={isBulkProgramsModalOpen}
+        onClose={() => setIsBulkProgramsModalOpen(false)}
+        wings={database.wings}
+        defaultWingId={bulkProgramsDefaultWingId}
+        initialMode={bulkProgramsInitialMode}
+        onBulkSave={addWingProgramsBulk}
+        onSuccessClose={() => setIsBulkProgramsModalOpen(false)}
+        showToast={showToast}
+      />
 
       {/* ================= MODAL: SUPABASE SQL SCRIPT GUIDE ================= */}
       {showSqlModal && (

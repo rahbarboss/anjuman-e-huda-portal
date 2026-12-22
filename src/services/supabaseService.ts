@@ -1332,7 +1332,11 @@ export async function saveWingProgramInSupabase(
   }
 
   try {
-    const progId = id || ('id' in prog && prog.id ? prog.id : `wprog_${Date.now()}`);
+    const progId =
+      id ||
+      ('id' in prog && prog.id
+        ? prog.id
+        : `wprog_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`);
     const row: any = {
       id: progId,
       wing_id: prog.wingId,
@@ -1382,6 +1386,69 @@ export async function saveWingProgramInSupabase(
   } catch (err: any) {
     console.error('[Supabase DB / wing_programs] Unexpected save error:', err);
     return { success: false, message: err?.message || 'Failed to save wing program' };
+  }
+}
+
+export async function saveWingProgramsBulkInSupabase(
+  progs: Array<Omit<WingProgram, 'id'>>
+): Promise<{ success: boolean; data?: WingProgram[]; message?: string }> {
+  if (!supabase || !isSupabaseConfigured) {
+    return { success: false, message: 'Supabase is not configured' };
+  }
+  if (!Array.isArray(progs) || progs.length === 0) {
+    return { success: false, message: 'No programs provided for bulk save.' };
+  }
+
+  try {
+    const baseTs = Date.now();
+    const withIds: WingProgram[] = progs.map((prog, idx) => ({
+      ...prog,
+      id: `wprog_${baseTs}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+      createdAt: new Date().toISOString(),
+    }));
+
+    const fullRows = withIds.map((prog) => ({
+      id: prog.id,
+      wing_id: prog.wingId,
+      wing_name: prog.wingName || '',
+      program_name: prog.title,
+      title: prog.title,
+      category: prog.targetClass,
+      target_class: prog.targetClass,
+      date: prog.date,
+      academic_year: prog.academicYear,
+      ...(prog.description ? { description: prog.description } : {}),
+      ...(prog.venue ? { venue: prog.venue } : {}),
+      ...(prog.status ? { status: prog.status } : {}),
+      ...(prog.month ? { month: prog.month } : {}),
+    }));
+
+    let { error } = await supabase.from('wing_programs').upsert(fullRows);
+    if (error && error.message?.includes('column')) {
+      const minimalRows = withIds.map((prog) => ({
+        id: prog.id,
+        wing_id: prog.wingId,
+        wing_name: prog.wingName || '',
+        program_name: prog.title,
+        title: prog.title,
+        category: prog.targetClass,
+        target_class: prog.targetClass,
+        date: prog.date,
+        academic_year: prog.academicYear,
+      }));
+      const retry = await supabase.from('wing_programs').upsert(minimalRows);
+      error = retry.error;
+    }
+
+    if (error) {
+      console.error('[Supabase DB / wing_programs] Bulk save failed:', error.message);
+      return { success: false, message: error.message };
+    }
+
+    return { success: true, data: withIds };
+  } catch (err: any) {
+    console.error('[Supabase DB / wing_programs] Unexpected bulk save error:', err);
+    return { success: false, message: err?.message || 'Failed to save programs in bulk.' };
   }
 }
 

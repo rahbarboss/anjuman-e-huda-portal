@@ -5,6 +5,7 @@ import {
   exportMasterExcelReport,
   exportFilteredExcelReport,
 } from '../../utils/excelReportExporter';
+import { BulkProgramsUploadModal } from './BulkProgramsUploadModal';
 import {
   FileSpreadsheet,
   Download,
@@ -93,10 +94,12 @@ export const ReportsManagementTab: React.FC<Props> = ({
     updateProgram,
     deleteProgram,
     addWingProgram,
+    addWingProgramsBulk,
     updateWingProgram,
     deleteWingProgram,
     getLastError,
   } = useData();
+  const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
 
   // Helper to compute Month and Academic Year robustly
   const getMonthAndYear = (dateStr?: string, existingMonth?: string, existingYear?: string) => {
@@ -666,6 +669,15 @@ export const ReportsManagementTab: React.FC<Props> = ({
             >
               <Plus className="w-4 h-4 text-emerald-400" />
               <span>+ Wing Program</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsBulkModalOpen(true)}
+              className="px-3.5 py-3 bg-emerald-950/90 hover:bg-emerald-900 text-emerald-200 border border-emerald-500/50 rounded-2xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
+            >
+              <FileSpreadsheet className="w-4 h-4 text-emerald-400" />
+              <span>Excel Bulk Upload</span>
             </button>
           </div>
         </div>
@@ -1428,6 +1440,17 @@ export const ReportsManagementTab: React.FC<Props> = ({
           </div>
         </div>
       )}
+
+      <BulkProgramsUploadModal
+        isOpen={isBulkModalOpen}
+        onClose={() => setIsBulkModalOpen(false)}
+        wings={database.wings}
+        defaultWingId="core-committee"
+        initialMode="excel"
+        onBulkSave={addWingProgramsBulk}
+        onSuccessClose={() => setIsBulkModalOpen(false)}
+        showToast={showToast}
+      />
     </div>
   );
 };

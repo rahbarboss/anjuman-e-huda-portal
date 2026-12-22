@@ -44,6 +44,7 @@ import {
   saveWingInSupabase,
   deleteWingInSupabase,
   saveWingProgramInSupabase,
+  saveWingProgramsBulkInSupabase,
   deleteWingProgramInSupabase,
   saveNIICSInChargeInSupabase,
   deleteNIICSInChargeInSupabase,
@@ -93,6 +94,9 @@ interface DataContextType {
   updateWing: (id: string, wing: Partial<Wing>) => Promise<boolean>;
   deleteWing: (id: string) => Promise<boolean>;
   addWingProgram: (program: Omit<WingProgram, 'id'>) => Promise<boolean>;
+  addWingProgramsBulk: (
+    programs: Array<Omit<WingProgram, 'id'>>
+  ) => Promise<{ success: boolean; savedCount: number; message?: string }>;
   updateWingProgram: (id: string, program: Partial<WingProgram>) => Promise<boolean>;
   deleteWingProgram: (id: string) => Promise<boolean>;
   addAnnouncement: (announcement: Omit<Announcement, 'id'>) => Promise<boolean>;
@@ -1189,19 +1193,19 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     let savedProgram: WingProgram | null = null;
 
     if (isSupabaseConfigured) {
-      try {
-        const res = await saveWingProgramInSupabase(program);
-        if (res.success && res.data) {
-          savedProgram = res.data;
-        }
-      } catch (e) {
-        console.error('Supabase add wing program error:', e);
+      const res = await saveWingProgramInSupabase(program);
+      if (!res.success || !res.data) {
+        const msg = res.message || 'Failed to save program to Supabase.';
+        recordError(msg);
+        return false;
       }
+      clearError();
+      savedProgram = res.data;
     }
 
     const payload = savedProgram || {
       ...program,
-      id: `wprog_${Date.now()}`,
+      id: `wprog_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     };
 
     try {
@@ -1219,6 +1223,51 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       wingPrograms: [payload, ...(prev.wingPrograms || [])],
     }));
     return true;
+  };
+
+  const addWingProgramsBulk = async (
+    programs: Array<Omit<WingProgram, 'id'>>
+  ): Promise<{ success: boolean; savedCount: number; message?: string }> => {
+    if (!Array.isArray(programs) || programs.length === 0) {
+      return { success: false, savedCount: 0, message: 'No programs to save.' };
+    }
+
+    let finalPrograms: WingProgram[] | null = null;
+    if (isSupabaseConfigured) {
+      const res = await saveWingProgramsBulkInSupabase(programs);
+      if (!res.success || !res.data) {
+        const msg = res.message || 'Failed to save bulk programs to Supabase.';
+        recordError(msg);
+        return { success: false, savedCount: 0, message: msg };
+      }
+      clearError();
+      finalPrograms = res.data;
+    }
+
+    const baseTs = Date.now();
+    const payloads: WingProgram[] =
+      finalPrograms ||
+      programs.map((p, idx) => ({
+        ...p,
+        id: `wprog_${baseTs}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+        createdAt: new Date().toISOString(),
+      }));
+
+    try {
+      await fetch('/api/wing-programs/bulk', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ programs: payloads }),
+      });
+    } catch (err) {
+      console.warn('[DataContext] Local bulk wing-programs sync notice:', err);
+    }
+
+    applyDatabaseUpdate((prev) => ({
+      ...prev,
+      wingPrograms: [...payloads, ...(prev.wingPrograms || [])],
+    }));
+    return { success: true, savedCount: payloads.length };
   };
 
   const updateWingProgram = async (id: string, program: Partial<WingProgram>): Promise<boolean> => {
@@ -2222,6 +2271,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         updateWing,
         deleteWing,
         addWingProgram,
+        addWingProgramsBulk,
         updateWingProgram,
         deleteWingProgram,
         addAnnouncement,

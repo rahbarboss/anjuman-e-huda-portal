@@ -44,21 +44,6 @@ function readDb(): AppDatabase {
       if (parsed.wingPrograms === undefined) {
         parsed.wingPrograms = initialDatabase.wingPrograms || [];
         needsWrite = true;
-      } else {
-        // Enforce: IIC WING must only have BULBUL-E-HUDA
-        const iicOther = parsed.wingPrograms.filter(
-          (p: any) =>
-            ((p.wingId && p.wingId.includes('iic')) || (p.wingName && p.wingName.toLowerCase().includes('iic'))) &&
-            !p.title?.toLowerCase().includes('bulbul')
-        );
-        if (iicOther.length > 0) {
-          parsed.wingPrograms = parsed.wingPrograms.filter(
-            (p: any) =>
-              !((p.wingId && p.wingId.includes('iic')) || (p.wingName && p.wingName.toLowerCase().includes('iic'))) ||
-              p.title?.toLowerCase().includes('bulbul')
-          );
-          needsWrite = true;
-        }
       }
 
       if (parsed.coreCommitteePosters === undefined) {
@@ -524,12 +509,32 @@ app.post('/api/wing-programs', (req, res) => {
   const db = readDb();
   if (!db.wingPrograms) db.wingPrograms = [];
   const newWP = {
-    id: `wp-${Date.now()}`,
+    id: req.body?.id || `wprog_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     ...req.body,
   };
   db.wingPrograms.unshift(newWP);
   writeDb(db);
   res.json({ success: true, item: newWP, wingPrograms: db.wingPrograms });
+});
+
+app.post('/api/wing-programs/bulk', (req, res) => {
+  const incoming = req.body?.programs;
+  if (!Array.isArray(incoming) || incoming.length === 0) {
+    return res.status(400).json({ success: false, message: 'No programs array provided.' });
+  }
+  const db = readDb();
+  if (!db.wingPrograms) db.wingPrograms = [];
+  const baseTs = Date.now();
+  const created = incoming.map((p: any, idx: number) => ({
+    ...p,
+    id: p?.id || `wprog_${baseTs}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+  }));
+  const filteredExisting = db.wingPrograms.filter(
+    (wp) => !created.some((c: any) => c.id === wp.id)
+  );
+  db.wingPrograms = [...created, ...filteredExisting];
+  writeDb(db);
+  res.json({ success: true, items: created, savedCount: created.length, wingPrograms: db.wingPrograms });
 });
 
 app.put('/api/wing-programs/:id', (req, res) => {
