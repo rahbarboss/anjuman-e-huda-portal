@@ -1,7 +1,7 @@
 import express from 'express';
 import path from 'path';
 import fs from 'fs';
-import { exec } from 'child_process';
+import { execFile } from 'child_process';
 import multer from 'multer';
 // @ts-ignore
 import convert from 'heic-convert';
@@ -181,8 +181,10 @@ app.get('/api/health', (_req, res) => {
 
 // 1b. Public runtime configuration (URL and public anon key only; never expose private/service_role keys)
 app.get('/api/public-config', (_req, res) => {
-  const supabaseUrl = (process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '').trim();
-  const supabaseAnonKey = (process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY || '').trim();
+  const rawUrl = (process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '').trim();
+  const rawKey = (process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY || '').trim();
+  const supabaseUrl = rawUrl && !rawUrl.includes('your-project-id') ? rawUrl : '';
+  const supabaseAnonKey = rawKey && !rawKey.includes('your-anon-key') ? rawKey : '';
   res.setHeader('Cache-Control', 'no-store');
   res.json({ supabaseUrl, supabaseAnonKey });
 });
@@ -792,9 +794,10 @@ function triggerSupabaseSync() {
   try {
     const scriptPath = path.join(process.cwd(), 'scripts', 'syncSupabase.cjs');
     if (fs.existsSync(scriptPath)) {
-      exec(`node "${scriptPath}"`, (err: any, stdout: string) => {
+      execFile('node', [scriptPath], { env: process.env, timeout: 25000 }, (err: any, stdout: string, stderr: string) => {
         if (err) console.warn('[Supabase Auto-Sync] Warning:', err.message);
         else if (stdout) console.log(stdout.trim());
+        if (stderr) console.warn('[Supabase Auto-Sync] Notice:', stderr.trim());
       });
     }
   } catch (e) {

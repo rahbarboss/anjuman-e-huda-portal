@@ -31,6 +31,7 @@ export class ErrorBoundary extends React.Component<
 
   private handleClearCacheAndReload = () => {
     try {
+      localStorage.removeItem('anjuman_database_cache_v5');
       localStorage.removeItem('anjuman_database_cache_v4');
     } catch {}
     window.location.reload();

@@ -21,10 +21,18 @@ export const HeroSection: React.FC = () => {
   const { isAdminLoggedIn, setActiveView, setIsLoginModalOpen } = useAuth();
   const banners = database.banners !== undefined ? database.banners : defaultBanners;
 
+  const [brokenUrls, setBrokenUrls] = useState<Record<string, boolean>>({});
+
+  const markUrlBroken = (url?: string) => {
+    if (!url) return;
+    setBrokenUrls((prev) => (prev[url] ? prev : { ...prev, [url]: true }));
+  };
+
   // Sort: First ALL LANDSCAPE banners, then ALL PORTRAIT banners
   const sortedBanners: Banner[] = useMemo(() => {
-    const list = banners;
-    const activeList = list.filter((b) => b.isActive !== false);
+    const activeList = banners.filter(
+      (b) => b && b.isActive !== false && Boolean(b.imageUrl) && !brokenUrls[b.imageUrl]
+    );
     const landscapeList = activeList
       .filter((b) => b.orientation === 'landscape')
       .sort((a, b) => (a.displayOrder ?? 1) - (b.displayOrder ?? 1));
@@ -32,9 +40,8 @@ export const HeroSection: React.FC = () => {
       .filter((b) => b.orientation === 'portrait')
       .sort((a, b) => (a.displayOrder ?? 1) - (b.displayOrder ?? 1));
 
-    const combined = [...landscapeList, ...portraitList];
-    return combined.length > 0 ? combined : (banners.length === 0 ? [] : defaultBanners);
-  }, [banners]);
+    return [...landscapeList, ...portraitList];
+  }, [banners, brokenUrls]);
 
   const [currentIndex, setCurrentIndex] = useState(0);
   const [progress, setProgress] = useState(0);
@@ -152,6 +159,7 @@ export const HeroSection: React.FC = () => {
                             src={currentBanner.imageUrl}
                             alt={currentBanner.title || 'Portrait Banner Left'}
                             className="w-full h-full object-cover object-center"
+                            onError={() => markUrlBroken(currentBanner.imageUrl)}
                           />
                         )}
                         {currentBanner.linkUrl && (
@@ -172,13 +180,24 @@ export const HeroSection: React.FC = () => {
 
                       {/* Right Portrait Image */}
                       <div className="relative w-full h-full overflow-hidden flex items-center justify-center">
-                        {(currentBanner.imageUrl2 || currentBanner.imageUrl) && (
-                          <img
-                            src={currentBanner.imageUrl2 || currentBanner.imageUrl}
-                            alt={currentBanner.title2 || currentBanner.title || 'Portrait Banner Right'}
-                            className="w-full h-full object-cover object-center"
-                          />
-                        )}
+                        {(() => {
+                          const rightUrl =
+                            currentBanner.imageUrl2 && !brokenUrls[currentBanner.imageUrl2]
+                              ? currentBanner.imageUrl2
+                              : currentBanner.imageUrl;
+                          return rightUrl ? (
+                            <img
+                              src={rightUrl}
+                              alt={currentBanner.title2 || currentBanner.title || 'Portrait Banner Right'}
+                              className="w-full h-full object-cover object-center"
+                              onError={() => {
+                                if (currentBanner.imageUrl2 && rightUrl === currentBanner.imageUrl2) {
+                                  markUrlBroken(currentBanner.imageUrl2);
+                                }
+                              }}
+                            />
+                          ) : null;
+                        })()}
                         {(currentBanner.linkUrl2 || currentBanner.linkUrl) && (
                           <a
                             href={currentBanner.linkUrl2 || currentBanner.linkUrl}
@@ -203,6 +222,7 @@ export const HeroSection: React.FC = () => {
                           src={currentBanner.imageUrl}
                           alt={currentBanner.title || 'Landscape Banner'}
                           className="w-full h-full object-cover object-center bg-stone-950"
+                          onError={() => markUrlBroken(currentBanner.imageUrl)}
                         />
                       )}
                       {currentBanner.linkUrl && (

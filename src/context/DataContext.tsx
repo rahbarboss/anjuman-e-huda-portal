@@ -138,7 +138,13 @@ interface DataContextType {
 
 const DataContext = createContext<DataContextType | null>(null);
 
-const CACHE_KEY = 'anjuman_database_cache_v4';
+const CACHE_KEY = 'anjuman_database_cache_v5';
+const LEGACY_CACHE_KEYS = [
+  'anjuman_database_cache_v1',
+  'anjuman_database_cache_v2',
+  'anjuman_database_cache_v3',
+  'anjuman_database_cache_v4',
+];
 
 const sanitizeWings = (wings: Wing[] = []): Wing[] => {
   if (!Array.isArray(wings)) return [];
@@ -187,6 +193,9 @@ const normalizeDatabase = (raw: any): AppDatabase => {
 const getInitialDatabase = (): AppDatabase => {
   if (typeof window !== 'undefined') {
     try {
+      for (const oldKey of LEGACY_CACHE_KEYS) {
+        localStorage.removeItem(oldKey);
+      }
       const cached = localStorage.getItem(CACHE_KEY);
       if (cached) {
         const parsed = JSON.parse(cached);
@@ -255,55 +264,49 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         await initSupabaseFromRuntimeConfig();
       }
 
-      let cloudApplied = false;
-
-      // 1. Start local /api/content fetch for fast initial paint (never cached)
-      const localTask = (async () => {
-        try {
-          const res = await fetch('/api/content', { cache: 'no-store' });
-          if (res.ok && !cloudApplied) {
-            const localData = await res.json();
-            if (localData && localData.homepage && !cloudApplied) {
-              const normalizedLocal = normalizeDatabase(localData);
-              if (!opts?.background || !isSupabaseConfigured) {
-                setDatabase(normalizedLocal);
-                saveToLocalCache(normalizedLocal);
-              }
-            }
+      // 1. Fetch local /api/content as fallback (never overwrite authoritative cloud data)
+      const localTask = fetch('/api/content', { cache: 'no-store' })
+        .then(async (res) => {
+          if (!res.ok) return null;
+          const localData = await res.json();
+          if (localData && localData.homepage) {
+            return normalizeDatabase(localData);
           }
-        } catch (localErr) {
+          return null;
+        })
+        .catch((localErr) => {
           console.warn('[DataContext] Local API fetch notice:', localErr);
-        }
-      })();
+          return null;
+        });
 
-      // 2. Authoritative Cloud Sync: always await Supabase (generous 15s cap instead of destructive 3.5s abort)
+      // 2. Authoritative Cloud Sync: always await Supabase (generous 15s cap)
       const cloudTask = isSupabaseConfigured
-        ? (async () => {
-            try {
-              const cloudData = await Promise.race([
-                fetchContentFromSupabase(),
-                new Promise<null>((resolve) => setTimeout(() => resolve(null), 15000)),
-              ]);
-              if (cloudData && cloudData.homepage) {
-                cloudApplied = true;
-                lastCloudFetchRef.current = Date.now();
-                const normalizedCloud = normalizeDatabase(cloudData);
-                setDatabase(normalizedCloud);
-                saveToLocalCache(normalizedCloud);
-                // Sync cloud data back to local server so db.json stays fresh on disk
-                fetch('/api/content', {
-                  method: 'PUT',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify(normalizedCloud),
-                }).catch(() => {});
-              }
-            } catch (cloudErr) {
-              console.warn('[DataContext] Supabase sync notice:', cloudErr);
-            }
-          })()
-        : Promise.resolve();
+        ? Promise.race([
+            fetchContentFromSupabase(),
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), 15000)),
+          ]).catch((cloudErr) => {
+            console.warn('[DataContext] Supabase sync notice:', cloudErr);
+            return null;
+          })
+        : Promise.resolve(null);
 
-      await Promise.all([localTask, cloudTask]);
+      const [localData, cloudData] = await Promise.all([localTask, cloudTask]);
+
+      if (cloudData && cloudData.homepage) {
+        lastCloudFetchRef.current = Date.now();
+        const normalizedCloud = normalizeDatabase(cloudData);
+        setDatabase(normalizedCloud);
+        saveToLocalCache(normalizedCloud);
+        // Sync cloud data back to local server so db.json stays fresh on disk
+        fetch('/api/content', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(normalizedCloud),
+        }).catch(() => {});
+      } else if (localData && (!opts?.background || !isSupabaseConfigured)) {
+        setDatabase(localData);
+        saveToLocalCache(localData);
+      }
     } catch (err: any) {
       console.warn('[DataContext] Content fetch error:', err?.message || err);
     } finally {
